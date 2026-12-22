@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=CandyRoute
+GenericName=Gaming network optimizer
+Comment=Measures every route to your game server and uses the best one
+Exec=candyroute
+Icon=candyroute
+Terminal=false
+Categories=Network;
+Keywords=ping;latency;jitter;lag;game;route;wireguard;
+StartupWMClass=candyroute

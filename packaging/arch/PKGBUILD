@@ -1,0 +1,29 @@
+# Maintainer: gliterykitten
+# CandyRoute for Arch Linux and CachyOS. Builds the checkout it is in:
+#   cd packaging/arch && makepkg -si
+pkgname=candyroute
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Gaming network optimizer: measures every route to your game server and uses the best one"
+arch=('x86_64' 'aarch64')
+url="https://github.com/gliterykitten/candyroute"
+license=('GPL-3.0-or-later')
+depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'polkit' 'nftables' 'iproute2' 'wireguard-tools' 'hicolor-icon-theme' 'gcc-libs' 'glibc')
+makedepends=('cmake')
+optdepends=('iw: keep Wi-Fi awake while optimizing'
+            'qt6-imageformats: WebP pictures as the background')
+
+build() {
+  cmake -S "$startdir/../.." -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib
+  cmake --build build
+}
+
+check() {
+  ctest --test-dir build --output-on-failure -j4
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+  install -Dm644 "$startdir/../../README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 "$startdir/../../assets/fonts/Rubik-OFL.txt" "$pkgdir/usr/share/licenses/$pkgname/Rubik-OFL.txt"
+}

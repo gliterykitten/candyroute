@@ -1,0 +1,22 @@
+[
+ {"id": "eu-central-1", "text": "Frankfurt", "host": "dynamodb.eu-central-1.amazonaws.com"},
+ {"id": "eu-west-1", "text": "Dublin", "host": "dynamodb.eu-west-1.amazonaws.com"},
+ {"id": "eu-west-2", "text": "London", "host": "dynamodb.eu-west-2.amazonaws.com"},
+ {"id": "eu-north-1", "text": "Stockholm", "host": "dynamodb.eu-north-1.amazonaws.com"},
+ {"id": "eu-south-1", "text": "Milan", "host": "dynamodb.eu-south-1.amazonaws.com"},
+ {"id": "me-central-1", "text": "UAE", "host": "dynamodb.me-central-1.amazonaws.com"},
+ {"id": "il-central-1", "text": "Tel Aviv", "host": "dynamodb.il-central-1.amazonaws.com"},
+ {"id": "af-south-1", "text": "Cape Town", "host": "dynamodb.af-south-1.amazonaws.com"},
+ {"id": "us-east-1", "text": "Virginia", "host": "dynamodb.us-east-1.amazonaws.com"},
+ {"id": "us-east-2", "text": "Ohio", "host": "dynamodb.us-east-2.amazonaws.com"},
+ {"id": "us-west-1", "text": "California", "host": "dynamodb.us-west-1.amazonaws.com"},
+ {"id": "us-west-2", "text": "Oregon", "host": "dynamodb.us-west-2.amazonaws.com"},
+ {"id": "ca-central-1", "text": "Montreal", "host": "dynamodb.ca-central-1.amazonaws.com"},
+ {"id": "sa-east-1", "text": "São Paulo", "host": "dynamodb.sa-east-1.amazonaws.com"},
+ {"id": "ap-south-1", "text": "Mumbai", "host": "dynamodb.ap-south-1.amazonaws.com"},
+ {"id": "ap-southeast-1", "text": "Singapore", "host": "dynamodb.ap-southeast-1.amazonaws.com"},
+ {"id": "ap-southeast-2", "text": "Sydney", "host": "dynamodb.ap-southeast-2.amazonaws.com"},
+ {"id": "ap-northeast-1", "text": "Tokyo", "host": "dynamodb.ap-northeast-1.amazonaws.com"},
+ {"id": "ap-northeast-2", "text": "Seoul", "host": "dynamodb.ap-northeast-2.amazonaws.com"},
+ {"id": "ap-east-1", "text": "Hong Kong", "host": "dynamodb.ap-east-1.amazonaws.com"}
+]

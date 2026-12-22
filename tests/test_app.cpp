@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The app's own logic: what is saved, the look, the games.
+#include <QDir>
+#include <QFile>
+#include <QImage>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QPainter>
+#include <QProcess>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QtTest>
+#include <QQmlPropertyMap>
+
+#include "app/library.h"
+#include "app/look.h"
+#include "app/optimizer.h"
+#include "app/painters.h"
+#include "app/store.h"
+
+static const char* const kKey = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=";
+static QString conf(const QString& host) {
+  return QString("[Interface]\nPrivateKey = %1\nAddress = 10.0.0.2/32\n[Peer]\nPublicKey = %1\nEndpoint = %2:51820\n").arg(kKey, host);
+}
+
+class TestApp : public QObject {
+  Q_OBJECT
+  QTemporaryDir home_;
+ private slots:
+  void initTestCase() {
+    qputenv("HOME", home_.path().toUtf8());
+    qputenv("XDG_CONFIG_HOME", (home_.path() + "/config").toUtf8());
+    qputenv("XDG_DATA_HOME", (home_.path() + "/data").toUtf8());
+  }
+
+  void settingsSurviveAndRefuseNonsense() {
+    { Store s; s.setPref("minGainMs", 12); s.setPref("minGainPct", 9999); s.setPref("autoSwitch", "yes"); s.setPref("nonsense", 1); s.setPref("game", "cs2"); }
+    Store s;
+    QCOMPARE(s.prefs()["minGainMs"].toInt(), 12);
+    QCOMPARE(s.prefs()["minGainPct"].toInt(), 80);
+    QCOMPARE(s.prefs()["autoSwitch"].toBool(), true);
+    QVERIFY(!s.prefs().contains("nonsense"));
+    s.resetPrefs();
+    QCOMPARE(s.prefs()["minGainMs"].toInt(), 5);
+    QCOMPARE(s.prefs()["game"].toString(), QString("cs2"));
+  }
+
+  void relays() {
+    Store s;
+    QVERIFY(!s.addRelay("x", "not a config").isEmpty());
+    QCOMPARE(s.addRelay("Frankfurt", conf("a.example")), QString());
+    QVERIFY(!s.addRelay("again", conf("a.example")).isEmpty());
+    QCOMPARE(s.addRelay("", conf("b.example")), QString());
+    QCOMPARE(s.relays().size(), 2);
+    QCOMPARE(s.relays()[1].toMap()["name"].toString(), QString("b.example"));
+    QVERIFY(!s.relays()[0].toMap().contains("conf"));   // keys never reach the interface
+    QCOMPARE(QFile::permissions(Store::configDir() + "/relays.json") & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
+    s.editRelay(s.relays()[0].toMap()["id"].toString(), {{"enabled", false}});
+    Store again;
+    QCOMPARE(again.enabledRelays().size(), 1);
+    again.removeRelay(again.relays()[0].toMap()["id"].toString());
+    QCOMPARE(again.relays().size(), 1);
+  }
+
+  void lookUndoApplyAndRestart() {
+    Look l;
+    QVERIFY(!l.dirty() && !l.canUndo());
+    QVERIFY(l.set("radius", 20)); l.set("radius", 24); l.settle();   // one drag, one step
+    QVERIFY(l.dirty());
+    l.undo();
+    QCOMPARE(l.draft()["radius"].toInt(), 12);
+    QVERIFY(!l.dirty());
+    l.redo();
+    QCOMPARE(l.draft()["radius"].toInt(), 24);
+    QVERIFY(!l.set("radius", "wide") && !l.set("frame", "barbed") && !l.set("hot", "pinkish"));
+    l.set("radius", 900); QCOMPARE(l.draft()["radius"].toInt(), 28);
+    l.load("sakura");
+    QCOMPARE(l.draft()["frame"].toString(), QString("lace"));
+    QCOMPARE(l.draft()["radius"].toInt(), 28);          // a theme keeps your layout
+    QVERIFY(l.apply());
+    Look again;
+    QCOMPARE(again.draft(), l.draft());
+    QCOMPARE(again.theme(), QString("sakura"));
+    again.setDark(true); QVERIFY(again.dark());
+    again.setDark(false); QCOMPARE(again.theme(), QString("sakura"));
+    again.reset(); QVERIFY(!again.dirty());
+  }
+
+  void savedThemesTravel() {
+    Look l;
+    l.restoreDefaults();
+    l.putAll({{"frame", "pearls"}, {"density", "roomy"}, {"hot", "#123456"}});
+    const QString id = l.saveTheme("My Théme!");
+    QVERIFY(!id.isEmpty() && !l.edited());
+    const QUrl file = QUrl::fromLocalFile(home_.path() + "/t.json");
+    QCOMPARE(l.exportTheme(file), QString());
+    l.restoreDefaults(); l.deleteTheme(id);
+    QCOMPARE(l.importTheme(file), QString());
+    QCOMPARE(l.draft()["density"].toString(), QString("roomy"));
+    QCOMPARE(l.draft()["hot"].toString(), QString("#123456"));
+    QFile bad(home_.path() + "/bad.json"); QVERIFY(bad.open(QIODevice::WriteOnly)); bad.write("{\"a\":1}"); bad.close();
+    QVERIFY(!l.importTheme(QUrl::fromLocalFile(bad.fileName())).isEmpty());
+  }
+
+  void everyPaletteIsReadable() {
+    Look l;
+    const auto check = [&](const QString& what) {
+      const auto c = [&](const char* k) { return l.tokens()->property(k).value<QColor>(); };
+      const auto need = [&](const char* text, const char* on, double ratio) {
+        QVERIFY2(Look::contrast(c(text), c(on)) >= ratio, qPrintable(QString("%1: %2 on %3 is %4").arg(what, text, on).arg(Look::contrast(c(text), c(on)))));
+      };
+      need("text", "card", 7); need("heading", "window", 7); need("dim", "card", 4.5); need("soft", "window", 4.5);
+      need("dim", "well", 4.3); need("accentText", "card", 4.5); need("accentText", "blush", 4.2); need("onPink", "pink", 4.5); need("alert", "card", 4.5);
+    };
+    for (const auto& t : l.themes()) { l.load(t.toMap()["id"].toString()); check(t.toMap()["name"].toString()); }
+    for (const char* accent : {"#ff9ec4", "#ffe100", "#101010", "#ffffff", "#3050ff", "#a83a65"})
+      for (const bool dark : {false, true}) { l.fromColor(QColor(accent), dark); check(QString(accent) + (dark ? " dark" : " light")); QCOMPARE(l.dark(), dark); }
+  }
+
+  void framesDrawInsideAnySize() {
+    for (const char* kind : {"none", "line", "double", "stitched", "pearls", "lace", "ribbon", "glow"})
+      for (const QSize size : {QSize(3, 3), QSize(30, 20), QSize(400, 120)}) {
+        FrameItem f;
+        f.setProperty("kind", kind); f.setProperty("color", QColor("#f27fab")); f.setProperty("fill", QColor(Qt::white)); f.setProperty("thickness", 3); f.setProperty("radius", 28);
+        f.setSize(size);
+        QImage img(size, QImage::Format_ARGB32_Premultiplied); img.fill(Qt::transparent);
+        QPainter p(&img); f.paint(&p); p.end();
+        bool any = false;
+        for (int y = 0; y < img.height() && !any; ++y) for (int x = 0; x < img.width(); ++x) if (qAlpha(img.pixel(x, y))) { any = true; break; }
+        QCOMPARE(any, size.width() > 8 && qstrcmp(kind, "none") != 0);
+        if (size.width() == 400) QCOMPARE(qAlpha(img.pixel(200, 60)), 0);   // the middle stays free for the content
+      }
+  }
+
+  void games() {
+    // a Steam library with one known game, one unknown, and a tool
+    const QString apps = home_.path() + "/.local/share/Steam/steamapps";
+    QDir().mkpath(apps);
+    const auto write = [&](const QString& name, const QByteArray& text) { QFile f(apps + "/" + name); QVERIFY(f.open(QIODevice::WriteOnly)); f.write(text); };
+    write("appmanifest_730.acf", "\"AppState\"\n{\n\t\"appid\"\t\t\"730\"\n\t\"name\"\t\t\"Counter-Strike 2\"\n}\n");
+    write("appmanifest_99.acf", "\"AppState\"\n{\n\t\"appid\"\t\t\"99\"\n\t\"name\"\t\t\"Obscure Arena\"\n}\n");
+    write("appmanifest_1493710.acf", "\"AppState\"\n{\n\t\"appid\"\t\t\"1493710\"\n\t\"name\"\t\t\"Proton Experimental\"\n}\n");
+    Library l;
+    QVERIFY(l.game("cs2")["installed"].toBool());
+    QCOMPARE(l.game("steam-99")["name"].toString(), QString("Obscure Arena"));
+    QVERIFY(l.game("steam-1493710").isEmpty());
+    QVERIFY(!l.game("dota2")["installed"].toBool());
+    QCOMPARE(l.addGame("My Game", "Z:\\games\\MyGame.EXE"), QString());
+    QVERIFY(!l.addGame("", "x").isEmpty());
+    QCOMPARE(l.game("my-my-game")["exe"].toString(), QString("mygame.exe"));
+    l.setProfile("my-my-game", "favorite", true);
+    QCOMPARE(l.games()[0].toMap()["id"].toString(), QString("my-my-game"));
+    l.setProfile("cs2", "server", "1.2.3.4");
+    Library again;
+    QCOMPARE(again.profile("cs2")["server"].toString(), QString("1.2.3.4"));
+    again.resetProfile("cs2");
+    QCOMPARE(again.profile("cs2")["server"].toString(), QString());
+
+    QSignalSpy started(&again, &Library::started);
+    QProcess p;
+    p.setProgram("/bin/bash"); p.setArguments({"-c", "exec -a MyGame.exe sleep 20"});
+    p.start(); QVERIFY(p.waitForStarted()); QTest::qWait(200);
+    again.watch(true);
+    QCOMPARE(started.count(), 1);
+    QCOMPARE(again.pids("my-my-game").size(), size_t(1));
+    p.kill(); p.waitForFinished();
+  }
+
+  // Direct only, against a port on this computer: the whole run without root.
+  void optimizeWithoutRelays() {
+    Store s; Library l;
+    for (const auto& r : s.relays()) s.removeRelay(r.toMap()["id"].toString());
+    s.setPref("compareSec", 5); s.setPref("useLines", false); s.setPref("wifiPower", false);
+    l.setProfile("cs2", "server", "127.0.0.1"); l.setProfile("cs2", "method", "tcp"); l.setProfile("cs2", "port", 9);
+    Optimizer o(&s, &l);
+    QCOMPARE(o.sideBySide(), QVariantMap());
+    o.start("cs2");
+    QTRY_COMPARE_WITH_TIMEOUT(o.state(), QString("active"), 12000);
+    QCOMPARE(o.slot(), 0);
+    const auto direct = o.routes()[0].toMap();
+    QVERIFY(direct["ping"].toDouble() > 0 && direct["ping"].toDouble() < 20);
+    QCOMPARE(direct["loss"].toDouble(), 0.0);
+    QTRY_VERIFY_WITH_TIMEOUT(o.series(0).size() >= 3, 6000);
+    o.stop();
+    QCOMPARE(o.state(), QString("idle"));
+    QVERIFY(s.sessions().isEmpty());     // a few seconds are not a result
+  }
+
+  void nothingAnswers() {
+    Store s; Library l;
+    l.setProfile("cs2", "server", "no-such-host.invalid");
+    Optimizer o(&s, &l);
+    o.start("cs2");
+    QTRY_COMPARE_WITH_TIMEOUT(o.state(), QString("idle"), 15000);
+    QVERIFY(!o.problem().isEmpty());
+    QVERIFY(o.routes().isEmpty() || o.routes()[0].toMap()["ping"].isNull());   // a dash, not a number
+  }
+};
+
+QTEST_MAIN(TestApp)
+#include "test_app.moc"
