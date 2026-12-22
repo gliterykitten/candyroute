@@ -1,0 +1,15 @@
+[Unit]
+Description=CandyRoute firewall
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
+After=local-fs.target systemd-sysctl.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c '/usr/local/sbin/candyroute-node firewall | nft -f -'
+
+[Install]
+WantedBy=sysinit.target

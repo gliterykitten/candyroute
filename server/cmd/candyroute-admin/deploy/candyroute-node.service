@@ -1,0 +1,45 @@
+[Unit]
+Description=CandyRoute routing server
+Wants=network-online.target
+After=network-online.target candyroute-firewall.service
+Requires=candyroute-firewall.service
+StartLimitIntervalSec=0
+
+[Service]
+User=candyroute-node
+Group=candyroute-node
+ExecStartPre=+/usr/local/sbin/candyroute-node up
+ExecStart=/usr/local/sbin/candyroute-node serve
+Restart=always
+RestartSec=3
+RuntimeDirectory=candyroute-node
+UMask=0077
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+MemoryMax=256M
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target
