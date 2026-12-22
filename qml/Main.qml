@@ -27,20 +27,26 @@ Window {
             { id: "diagnostics", text: "Diagnostics", icon: "pulse", sub: "Find where a problem is" },
             { id: "log", text: "Log", icon: "log", sub: "What CandyRoute did, and why" } ] },
         { title: "Customize", items: [
+            { id: "typography", text: "Typography", icon: "type", sub: "Fonts for text, headings, buttons and labels" },
+            { id: "colors", text: "Colors", icon: "drop", sub: "Every colour, with a live preview" },
             { id: "themes", text: "Themes", icon: "heart", sub: "Ready-made looks and your own" },
-            { id: "colors", text: "Colors", icon: "drop", sub: "Every colour" },
-            { id: "frames", text: "Frames", icon: "frame", sub: "Frames, corners and shadows" },
-            { id: "backgrounds", text: "Backgrounds", icon: "image", sub: "Colours, patterns or a picture" },
-            { id: "layout", text: "Layout", icon: "layout", sub: "Dashboard, sidebar, text and spacing" },
-            { id: "effects", text: "Effects", icon: "sparkle", sub: "Animations and transparency" } ] },
+            { id: "backgrounds", text: "Backgrounds", icon: "image", sub: "Colours, patterns or a picture of yours" },
+            { id: "frames", text: "Frames", icon: "frame", sub: "The frame around every card" },
+            { id: "appearance", text: "UI Appearance", icon: "tune", sub: "Corners, borders, spacing and controls" },
+            { id: "layout", text: "Layout", icon: "layout", sub: "Dashboard, sidebar and page widths" },
+            { id: "effects", text: "Effects", icon: "sparkle", sub: "Transparency, decorations and motion" },
+            { id: "presets", text: "Presets", icon: "candy", sub: "Ready-made shape, spacing and type" },
+            { id: "sliders", text: "Sliders", icon: "sliders", sub: "How sliders look and feel" } ] },
         { title: "CandyRoute", items: [
-            { id: "settings", text: "Settings", icon: "gear", sub: "Startup and size" },
+            { id: "settings", text: "Settings", icon: "gear", sub: "Startup and behaviour" },
             { id: "about", text: "About", icon: "info", sub: "What CandyRoute can and can't do" } ] } ]
     function item(id) { for (const g of groups) for (const i of g.items) if (i.id === id) return i; return null }
     property string page: "dashboard"
     property string gameFilter: ""
     readonly property bool customizing: groups[2].items.some(i => i.id === page)
     readonly property bool slim: Theme.t.sidebar === "icons" || width < 980
+    readonly property var folded: Store.prefs.folded.split(",")
+    function fold(title) { Store.setPref("folded", folded.indexOf(title) >= 0 ? folded.filter(t => t !== title).join(",") : folded.concat(title).filter(t => t.length).join(",")) }
     function go(id) { if (item(id)) { page = id; Store.setPref("page", id); if (id !== "games") { gameFilter = ""; find.text = "" } } }
 
     Component.onCompleted: {
@@ -59,8 +65,8 @@ Window {
 
     Shortcut { sequence: "Ctrl+F"; onActivated: { win.go("games"); find.input.forceActiveFocus() } }
     Shortcut { sequences: [StandardKey.Quit]; onActivated: win.close() }
-    Shortcut { sequences: [StandardKey.Undo]; enabled: win.customizing; onActivated: Look.undo() }
-    Shortcut { sequences: [StandardKey.Redo]; enabled: win.customizing; onActivated: Look.redo() }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: win.customizing && !(win.activeFocusItem instanceof TextInput); onActivated: Look.undo() }
+    Shortcut { sequences: [StandardKey.Redo]; enabled: win.customizing && !(win.activeFocusItem instanceof TextInput); onActivated: Look.redo() }
 
     Backdrop { objectName: "probe"; readonly property int ms: Theme.normal; anchors.fill: parent }
 
@@ -69,9 +75,9 @@ Window {
         id: side
         width: win.slim ? 58 : Theme.t.sidebarWidth
         height: parent.height
-        color: Theme.alpha(Theme.t.card, 0.72 * Math.max(0.6, Theme.cardAlpha))
+        color: Theme.alpha(Theme.t.panel, 0.72 * Math.max(0.6, Theme.cardAlpha))
         Behavior on width { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutCubic } }
-        Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Theme.t.hairline }
+        Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Theme.t.lineSoft }
         Row {
             id: brand
             x: win.slim ? (side.width - 32) / 2 : 14; y: 14
@@ -81,7 +87,7 @@ Window {
                 visible: !win.slim
                 anchors.verticalCenter: parent.verticalCenter
                 T { text: "CandyRoute"; kind: "title"; width: side.width - 64; elide: Text.ElideRight; fontSizeMode: Text.HorizontalFit; minimumPixelSize: 12 }
-                T { text: "Gaming network"; kind: "tiny"; color: Theme.t.accentText; width: side.width - 64; elide: Text.ElideRight }
+                T { text: "Gaming network"; kind: "tiny"; color: Theme.t.roseText; width: side.width - 64; elide: Text.ElideRight }
             }
         }
         Flickable {
@@ -99,26 +105,33 @@ Window {
                         id: group
                         required property var modelData
                         required property int index
+                        // the group of the page on show always stays open
+                        readonly property bool open: win.slim || win.folded.indexOf(modelData.title) < 0 || modelData.items.some(i => i.id === win.page)
                         width: tree.width
                         spacing: 2
                         Item { width: 1; height: group.index ? 7 : 0 }
-                        Rectangle { visible: group.index > 0; width: parent.width - 12; x: 6; height: 1; color: Theme.t.hairline }
-                        T { visible: !win.slim; text: group.modelData.title; kind: "tiny"; font.weight: Font.DemiBold; leftPadding: 8; topPadding: 5; bottomPadding: 2 }
+                        Rectangle { visible: group.index > 0; width: parent.width - 12; x: 6; height: 1; color: Theme.t.lineSoft }
+                        Item {
+                            visible: !win.slim; width: parent.width; height: gt.implicitHeight + 8
+                            T { id: gt; x: 8; y: 5; text: group.modelData.title; kind: "tiny"; font.weight: Font.DemiBold; width: parent.width - 34; elide: Text.ElideRight }
+                            Image { anchors.right: parent.right; anchors.rightMargin: 9; y: 5 + (gt.height - height) / 2; width: 10; height: 10; sourceSize: Qt.size(20, 20); source: Theme.icon("chevron", Theme.t.textFaint); rotation: group.open ? 0 : -90 }
+                            Press { radius: Theme.r(7); name: (group.open ? "Fold " : "Unfold ") + group.modelData.title; onAct: win.fold(group.modelData.title) }
+                        }
                         Item { visible: win.slim; width: 1; height: 3 }
                         Repeater {
-                            model: group.modelData.items
+                            model: group.open ? group.modelData.items : []
                             Rectangle {
                                 id: leaf
                                 required property var modelData
                                 readonly property bool on: win.page === modelData.id
-                                width: tree.width; height: Math.max(28, Theme.fsSmall + 15)
+                                width: tree.width; height: Math.max(Math.round(28 * Theme.scale), Theme.fsSmall + 13)
                                 radius: Theme.r(9)
-                                color: on ? Theme.alpha(Theme.t.pink, Look.dark ? 0.28 : 0.62) : lm.containsMouse ? Theme.alpha(Theme.t.hover, 0.9) : Theme.alpha(Theme.t.hover, 0)
+                                color: on ? Theme.alpha(Theme.t.pink, Look.dark ? 0.28 : 0.62) : lm.containsMouse ? Theme.alpha(Theme.t.raised, 0.9) : Theme.alpha(Theme.t.raised, 0)
                                 Behavior on color { ColorAnimation { duration: Theme.quick } }
                                 Rectangle { visible: leaf.on; width: 3; height: 14; radius: 1.5; anchors.verticalCenter: parent.verticalCenter; color: Theme.t.hot }
                                 Image { id: li; x: win.slim ? (parent.width - width) / 2 : 10; anchors.verticalCenter: parent.verticalCenter; source: Theme.icon(leaf.modelData.icon); width: 16; height: 16; sourceSize: Qt.size(32, 32) }
                                 T { visible: !win.slim; anchors.left: li.right; anchors.leftMargin: 9; anchors.right: parent.right; anchors.rightMargin: 6; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight
-                                    text: leaf.modelData.text; font.pixelSize: Theme.fsSmall; font.weight: leaf.on ? Font.DemiBold : Font.Normal; color: leaf.on ? (Look.dark ? Theme.t.heading : Theme.t.accentText) : Theme.t.soft }
+                                    text: leaf.modelData.text; font.pixelSize: Theme.fsSmall; font.weight: leaf.on ? Math.min(900, Theme.t.bodyWeight + 200) : Theme.t.bodyWeight; color: leaf.on ? (Look.dark ? Theme.t.plum : Theme.t.roseText) : Theme.t.textSoft }
                                 Press { id: lm; radius: leaf.radius; name: leaf.modelData.text; onAct: win.go(leaf.modelData.id) }
                             }
                         }
@@ -150,8 +163,8 @@ Window {
                     readonly property bool on: Optimizer.state !== "idle"
                     visible: win.width > 960 || on
                     width: st.implicitWidth + 34; height: Theme.ctl; radius: height / 2
-                    color: Theme.alpha(Theme.t.card, 0.8); border.color: Theme.t.hairline
-                    Rectangle { x: 12; width: 8; height: 8; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: parent.on ? Theme.t.hot : Theme.t.track }
+                    color: Theme.alpha(Theme.t.panel, 0.8); border.color: Theme.t.lineSoft
+                    Rectangle { x: 12; width: 8; height: 8; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: parent.on ? Theme.t.hot : Theme.t.trackBg }
                     T { id: st; x: 26; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: Theme.fsSmall
                         text: ({ idle: "Normal connection", starting: "Setting up", measuring: "Measuring", active: "Optimizing", stopping: "Restoring" })[Optimizer.state] }
                     Press { radius: parent.radius; name: st.text; onAct: win.go("dashboard") }
@@ -165,7 +178,9 @@ Window {
             id: loader
             objectName: "page"
             anchors.top: head.bottom; anchors.topMargin: 10; anchors.bottom: bar.visible ? bar.top : parent.bottom; anchors.bottomMargin: 8
-            x: 12; width: parent.width - 18
+            readonly property int room: parent.width - 18
+            width: Theme.t.contentMaxWidth < 20 ? room : Math.min(room, Math.max(600, Theme.t.contentMaxWidth))
+            x: 12 + (room - width) / 2
             source: "pages/" + win.page.charAt(0).toUpperCase() + win.page.slice(1) + ".qml"
             onLoaded: if (Theme.normal > 0) appear.restart()
             ParallelAnimation {
@@ -181,12 +196,12 @@ Window {
             anchors.bottom: parent.bottom; anchors.bottomMargin: 12
             x: 18; width: parent.width - 36; height: Theme.ctl + 16
             radius: Theme.radius
-            color: Theme.t.card; border.color: Look.dirty ? Theme.alpha(Theme.t.hot, 0.7) : Theme.t.hairline
+            color: Theme.t.panel; border.width: Theme.line; border.color: Look.dirty ? Theme.alpha(Theme.t.hot, 0.7) : Theme.t.lineSoft
             Shade {}
             Column {
                 anchors.left: parent.left; anchors.leftMargin: 14; anchors.right: acts.left; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
                 T { kind: "strong"; text: Look.dirty ? "Preview, not applied yet" : "Your look is applied"; width: parent.width; elide: Text.ElideRight }
-                T { kind: "tiny"; width: parent.width; elide: Text.ElideRight; text: { for (const t of Look.themes) if (t.id === Look.theme) return t.name + (Look.edited ? ", edited" : ""); return "" } }
+                T { kind: "tiny"; width: parent.width; elide: Text.ElideRight; text: Look.theme.length ? Look.currentName + (Look.edited ? ", edited" : "") : "Unsaved theme" }
             }
             Row {
                 id: acts
@@ -205,7 +220,7 @@ Window {
     FrameItem {
         visible: Theme.t.windowFrame && Theme.t.frame !== "none"
         anchors.fill: parent; anchors.margins: 2
-        kind: Theme.t.frame; color: Theme.t.frameColor; fill: Theme.t.card; thickness: Theme.t.frameWidth + 0.5; radius: Theme.radius
+        kind: Theme.t.frame; color: Theme.t.frameColor; fill: Theme.t.panel; thickness: Theme.frameWidth + 0.5; radius: Theme.radius
     }
 
     // ------------------------------------------------------------- messages
@@ -216,10 +231,10 @@ Window {
         y: parent.height - height - (bar.visible ? bar.height + 24 : 20)
         width: Math.min(tt.implicitWidth + 34, main.width - 60); height: tt.height + 20
         radius: Math.min(Theme.r(16), height / 2)
-        color: Theme.t.heading
+        color: Theme.t.plum
         opacity: 0; visible: opacity > 0; z: 950
         Behavior on opacity { NumberAnimation { duration: Theme.normal } }
-        T { id: tt; anchors.centerIn: parent; width: Math.min(implicitWidth, main.width - 94); wrapMode: Text.WordWrap; color: Theme.t.card }
+        T { id: tt; anchors.centerIn: parent; width: Math.min(implicitWidth, main.width - 94); wrapMode: Text.WordWrap; color: Theme.t.panel }
         Timer { id: gone; interval: 5000; onTriggered: toast.opacity = 0 }
         MouseArea { anchors.fill: parent; onClicked: toast.opacity = 0 }
         Connections { target: Store; function onToast(text) { toast.text = text; toast.opacity = 1; gone.restart() } }
@@ -228,7 +243,7 @@ Window {
         id: ask
         property bool sure: false
         anchors.fill: parent; visible: false; z: 960
-        color: Theme.alpha(Theme.t.shade, 0.35)
+        color: Theme.alpha(Theme.t.shadow, 0.35)
         MouseArea { anchors.fill: parent; hoverEnabled: true; onWheel: (w) => w.accepted = true }
         Card {
             anchors.centerIn: parent; width: 400; main: true

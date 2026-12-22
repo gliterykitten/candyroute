@@ -18,8 +18,8 @@ Page {
                 required property var modelData
                 readonly property bool bad: modelData.level === "bad" || modelData.level === "warn"
                 width: parent.width; height: w.height + 16
-                Rectangle { width: 30; height: 30; radius: 15; y: 8; color: f.bad ? Theme.alpha(Theme.t.alert, 0.14) : Theme.t.blush
-                    Image { anchors.centerIn: parent; width: 16; height: 16; sourceSize: Qt.size(32, 32); source: Theme.icon(f.bad ? "warn" : f.modelData.level === "good" ? "check" : "info", f.bad ? Theme.t.alert : Theme.t.accentText) } }
+                Rectangle { width: 30; height: 30; radius: 15; y: 8; color: f.bad ? Theme.alpha(Theme.t.rose, 0.14) : Theme.t.baby
+                    Image { anchors.centerIn: parent; width: 16; height: 16; sourceSize: Qt.size(32, 32); source: Theme.icon(f.bad ? "warn" : f.modelData.level === "good" ? "check" : "info", f.bad ? Theme.t.rose : Theme.t.roseText) } }
                 Column { id: w; x: 42; y: 8; width: parent.width - 42
                     T { kind: "strong"; width: parent.width; wrapMode: Text.WordWrap; text: f.modelData.title }
                     T { kind: "dim"; width: parent.width; wrapMode: Text.WordWrap; text: f.modelData.text } }

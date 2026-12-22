@@ -40,7 +40,7 @@ Item {
         id: grid
         anchors.top: page.adding ? add.bottom : top.bottom; anchors.topMargin: Theme.gap; anchors.bottom: parent.bottom
         x: 6; width: parent.width - 14
-        readonly property int n: Math.max(2, Math.floor(width / 158))
+        readonly property int n: Math.max(2, Math.floor(width / (158 * Theme.t.cardMinWidth / 340)))
         cellWidth: Math.floor(width / n); cellHeight: 218 + Theme.fs
         clip: true; boundsBehavior: Flickable.StopAtBounds
         model: page.list
@@ -53,8 +53,8 @@ Item {
             Rectangle {
                 anchors.fill: parent; anchors.rightMargin: Theme.gap; anchors.bottomMargin: Theme.gap; anchors.topMargin: 2; anchors.leftMargin: 2
                 radius: Theme.radius
-                color: hover.hovered ? Theme.t.hover : Theme.alpha(Theme.t.card, Theme.cardAlpha)
-                border.color: cell.on ? Theme.t.hot : Theme.t.hairline; border.width: cell.on ? 2 : 1
+                color: hover.hovered ? Theme.t.raised : Theme.alpha(Theme.t.panel, Theme.cardAlpha)
+                border.color: cell.on ? Theme.t.hot : Theme.t.lineSoft; border.width: cell.on ? 2 : 1
                 Shade {}
                 HoverHandler { id: hover }
                 Press { radius: parent.radius; name: cell.modelData.name; onAct: { if (Optimizer.state === "idle") { Store.setPref("game", cell.modelData.id); page.go("dashboard") } else Store.say("Stop optimizing before you change the game.") } }

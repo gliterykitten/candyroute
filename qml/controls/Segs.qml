@@ -14,7 +14,7 @@ Rectangle {
     implicitHeight: flow.implicitHeight + 6
     radius: Math.min(Theme.r(17), height / 2)
     color: Theme.t.well
-    border.color: Theme.t.hairline
+    border.color: Theme.t.lineSoft
     Flow {
         id: flow
         x: 3; y: 3; width: parent.width - 6
@@ -24,12 +24,12 @@ Rectangle {
             Rectangle {
                 required property var modelData
                 readonly property bool on: modelData.id === seg.current
-                width: lbl.implicitWidth + 24; height: Theme.ctl - 6
+                width: lbl.implicitWidth + 24; height: Theme.ctl - 6; border.width: Theme.line
                 radius: Math.min(Theme.r(14), height / 2)
-                color: on ? Theme.t.card : Theme.alpha(Theme.t.card, m.containsMouse ? 0.5 : 0)
+                color: on ? Theme.t.panel : Theme.alpha(Theme.t.panel, m.containsMouse ? 0.5 : 0)
                 border.color: Theme.alpha(Theme.t.hot, on ? 0.6 : 0)
                 Behavior on color { ColorAnimation { duration: Theme.quick } }
-                T { id: lbl; anchors.centerIn: parent; text: parent.modelData.text; font.pixelSize: Theme.fsSmall; font.weight: Font.Medium; color: parent.on ? Theme.t.accentText : Theme.t.soft }
+                T { id: lbl; anchors.centerIn: parent; text: parent.modelData.text; kind: "button"; color: parent.on ? Theme.t.roseText : Theme.t.textSoft }
                 Press { id: m; radius: parent.radius; name: parent.modelData.text; onAct: seg.picked(parent.modelData.id) }
             }
         }

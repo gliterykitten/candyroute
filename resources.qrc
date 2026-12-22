@@ -1,4 +1,15 @@
 <RCC><qresource prefix="/">
+  <file>assets/deco/candies.svg</file>
+  <file>assets/fonts/Rubik-Bold.ttf</file>
+  <file>assets/fonts/Rubik-ExtraBold.ttf</file>
+  <file>assets/fonts/Rubik-Light.ttf</file>
+  <file>assets/fonts/Rubik-Medium.ttf</file>
+  <file>assets/fonts/Rubik-Regular.ttf</file>
+  <file>assets/fonts/Rubik-SemiBold.ttf</file>
+  <file>assets/icons/candyroute.svg</file>
+  <file>assets/icons/lines.txt</file>
+  <file>data/games.json</file>
+  <file>data/regions.json</file>
   <file>qml/Backdrop.qml</file>
   <file>qml/Main.qml</file>
   <file>qml/Theme.qml</file>
@@ -6,7 +17,10 @@
   <file>qml/controls/Card.qml</file>
   <file>qml/controls/ColorPick.qml</file>
   <file>qml/controls/Field.qml</file>
+  <file>qml/controls/FontPick.qml</file>
   <file>qml/controls/GameTile.qml</file>
+  <file>qml/controls/Issues.qml</file>
+  <file>qml/controls/Level.qml</file>
   <file>qml/controls/LookSegs.qml</file>
   <file>qml/controls/LookSlide.qml</file>
   <file>qml/controls/LookToggle.qml</file>
@@ -15,15 +29,18 @@
   <file>qml/controls/Page.qml</file>
   <file>qml/controls/Pick.qml</file>
   <file>qml/controls/Press.qml</file>
+  <file>qml/controls/Preview.qml</file>
   <file>qml/controls/RouteRow.qml</file>
   <file>qml/controls/Segs.qml</file>
   <file>qml/controls/Shade.qml</file>
   <file>qml/controls/Slide.qml</file>
+  <file>qml/controls/Studio.qml</file>
   <file>qml/controls/T.qml</file>
   <file>qml/controls/Tag.qml</file>
   <file>qml/controls/Tip.qml</file>
   <file>qml/controls/Toggle.qml</file>
   <file>qml/pages/About.qml</file>
+  <file>qml/pages/Appearance.qml</file>
   <file>qml/pages/Backgrounds.qml</file>
   <file>qml/pages/Colors.qml</file>
   <file>qml/pages/Dashboard.qml</file>
@@ -34,20 +51,14 @@
   <file>qml/pages/Layout.qml</file>
   <file>qml/pages/Log.qml</file>
   <file>qml/pages/Optimization.qml</file>
+  <file>qml/pages/Presets.qml</file>
   <file>qml/pages/Profile.qml</file>
   <file>qml/pages/Routes.qml</file>
   <file>qml/pages/Settings.qml</file>
+  <file>qml/pages/Sliders.qml</file>
   <file>qml/pages/Statistics.qml</file>
   <file>qml/pages/Themes.qml</file>
+  <file>qml/pages/Typography.qml</file>
   <file>qml/qmldir</file>
-  <file>assets/icons/lines.txt</file>
-  <file>assets/icons/candyroute.svg</file>
-  <file>assets/deco/candies.svg</file>
-  <file>data/games.json</file>
-  <file>data/regions.json</file>
   <file>relay/setup-relay.sh</file>
-  <file>assets/fonts/Rubik-Bold.ttf</file>
-  <file>assets/fonts/Rubik-Medium.ttf</file>
-  <file>assets/fonts/Rubik-Regular.ttf</file>
-  <file>assets/fonts/Rubik-SemiBold.ttf</file>
 </qresource></RCC>

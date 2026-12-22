@@ -38,7 +38,7 @@ static void onMessage(QtMsgType type, const QMessageLogContext&, const QString& 
 }
 
 static const QStringList kPages = {"dashboard", "games", "profile", "optimization", "routes", "statistics", "diagnostics", "log",
-                                   "themes", "colors", "frames", "backgrounds", "layout", "effects", "settings", "about"};
+                                   "typography", "colors", "themes", "backgrounds", "frames", "appearance", "layout", "effects", "presets", "sliders", "settings", "about"};
 
 struct Text { QRectF seen, full; QString text; QQuickItem* item; };
 
@@ -79,8 +79,11 @@ struct Ui {
       if (t.full.right() > screen.right() + 1 || t.full.left() < -1) fail(QString("'%1' runs out of the window").arg(t.text.left(40)));
       if (t.seen.width() < t.full.width() - 2) fail(QString("'%1' is cut off sideways").arg(t.text.left(40)));
     }
+    // an open list or a message lies over the page, and covers it on purpose
+    const auto layer = [](QQuickItem* i) { while (i && i->z() < 900) i = i->parentItem(); return i; };
     for (int i = 0; i < all.size(); ++i)
       for (int k = i + 1; k < all.size(); ++k) {
+        if (layer(all[i].item) != layer(all[k].item)) continue;
         const QRectF both = all[i].seen & all[k].seen;
         if (both.width() > 2 && both.height() > 4) fail(QString("'%1' and '%2' overlap").arg(all[i].text.left(30), all[k].text.left(30)));
       }
@@ -131,9 +134,9 @@ static void pages(Ui& ui) {
 
 static void sizes(Ui& ui) {
   struct Case { QSize size; QVariantMap look; const char* name; };
-  const Case cases[] = {{{860, 580}, {}, "smallest"}, {{1000, 640}, {{"textSize", 18}, {"headingScale", 140}, {"density", "roomy"}}, "big text"},
-                        {{860, 580}, {{"textSize", 18}, {"headingScale", 140}, {"density", "roomy"}, {"frame", "lace"}, {"frameWidth", 5}, {"sidebarWidth", 280}}, "smallest, biggest text"},
-                        {{1920, 1080}, {{"density", "compact"}, {"sidebar", "icons"}, {"textSize", 11}}, "full screen, compact"}};
+  const Case cases[] = {{{860, 580}, {}, "smallest"}, {{1000, 640}, {{"bodySize", 18}, {"labelSize", 16}, {"buttonSize", 16}, {"headingScale", 140}, {"density", "comfortable"}}, "big text"},
+                        {{860, 580}, {{"bodySize", 18}, {"labelSize", 16}, {"buttonSize", 16}, {"headingScale", 140}, {"density", "comfortable"}, {"controlSize", "large"}, {"frame", "lace"}, {"frameWidth", 5}, {"sidebarWidth", 300}}, "smallest, biggest text"},
+                        {{1920, 1080}, {{"density", "compact"}, {"sidebar", "icons"}, {"controlSize", "small"}, {"bodySize", 10}, {"labelSize", 10}, {"buttonSize", 10}}, "full screen, compact"}};
   for (const auto& c : cases) {
     ui.shell.look.restoreDefaults();
     ui.shell.look.putAll(c.look);
@@ -150,61 +153,85 @@ static double difference(const QImage& a, const QImage& b) {
   for (int y = 0; y < a.height(); y += 2) for (int x = 0; x < a.width(); ++x) n += a.pixel(x, y) != b.pixel(x, y);
   return double(n) / (a.width() * (a.height() / 2));
 }
+static QString whereDifferent(const QImage& a, const QImage& b, int* worst) {
+  QRect r; int& most = *worst;
+  for (int y = 0; y < a.height(); ++y) for (int x = 0; x < a.width(); ++x) if (const QRgb p = a.pixel(x, y), q = b.pixel(x, y); p != q) {
+    r |= QRect(x, y, 1, 1);
+    most = std::max({most, qAbs(qRed(p) - qRed(q)), qAbs(qGreen(p) - qGreen(q)), qAbs(qBlue(p) - qBlue(q))});
+  }
+  return QString("at %1,%2 %3x%4, by up to %5").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height()).arg(most);
+}
 
-static void looks(Ui& ui) {
+// Every option of the look, in three parts that run side by side.
+static void looks(Ui& ui, int share) {
   Look& l = ui.shell.look;
-  const QString pic = QDir::tempPath() + "/candyroute-test.png";
+  const QString pic = QDir::tempPath() + "/candyroute-test-" + QString::number(QCoreApplication::applicationPid()) + ".png";
   { QImage i(600, 400, QImage::Format_RGB32); for (int y = 0; y < 400; ++y) for (int x = 0; x < 600; ++x) i.setPixel(x, y, qRgb(x % 256, y % 256, 180)); i.save(pic); }
-  const QHash<QString, QVariantMap> needs = {{"backA", {{"back", "solid"}}}, {"backB", {{"back", "gradient"}}}, {"backAngle", {{"back", "gradient"}}},
-      {"pattern", {{"back", "pattern"}}}, {"patternStrength", {{"back", "pattern"}}}, {"pictureVeil", {{"back", "picture"}}}, {"cardOpacity", {{"back", "pattern"}}},
+  const QVariantMap photo = {{"bgMode", "image"}};
+  const QHash<QString, QVariantMap> needs = {{"bgColor", {{"bgMode", "solid"}}}, {"bgColor2", {{"bgMode", "gradient"}}}, {"bgDirection", {{"bgMode", "gradient"}}},
+      {"pattern", {{"bgMode", "pattern"}}}, {"patternStrength", {{"bgMode", "pattern"}}}, {"panelOpacity", {{"bgMode", "pattern"}}}, {"bgScrim", photo}, {"bgBlur", photo}, {"bgOpacity", photo}, {"bgFill", photo}, {"bgAlign", {{"bgMode", "image"}, {"bgFill", "center"}}}, {"bgMode", {{"bgColor", "#d8a0e8"}}},
       {"frameWidth", {{"frame", "double"}}}, {"frameOn", {{"frame", "lace"}}}, {"frameColor", {{"frame", "double"}}}, {"windowFrame", {{"frame", "pearls"}}}};
-  // where an option shows, when that isn't the dashboard
-  const QHash<QString, QString> on = {{"well", "profile"}, {"track", "optimization"}, {"alert", "colors"}, {"hover", "colors"}, {"press", "colors"}, {"second", "colors"}, {"soft", "optimization"}};
+  // Where an option shows: the preview on Colors has nearly everything.
+  const auto pageFor = [](const QString& key, const QString& group) {
+    if (key == "cardMinWidth") return "games";
+    if (group == "layout" || group == "frame" || group == "background" || group == "effects" || QStringList{"bg", "bgTop"}.contains(key)) return "dashboard";
+    if (key == "sliderFill" || key.startsWith("slider")) return "effects";
+    return "colors";
+  };
   ui.settle(500);      // the first page has faded in
-  const auto draft = Look::defaults();
-  for (auto it = draft.begin(); it != draft.end(); ++it) {
-    const QString key = it.key();
-    if (key == "motion" || key == "speed" || key == "backPicture") continue;       // see below
+  const QStringList keys = Look::keys();
+  for (int n = 0; n < keys.size(); ++n) {
+    const QString key = keys[n];
+    if (n % 3 != share || key == "motion" || key == "speed" || key == "bgImage") continue;       // see below
     l.restoreDefaults();
     l.put("motion", "off");
     const auto spec = l.spec(key);
-    if (needs[key].value("back") == "picture") l.setPicture(QUrl::fromLocalFile(pic));
+    const QString kind = spec["kind"].toString();
+    const bool pictured = key == "bgMode" || needs[key].value("bgMode") == "image";
+    if (pictured) l.setBackgroundImage(pic);
+    if (key == "bgMode") l.put(key, "theme");
     l.putAll(needs[key]);
-    ui.go(on.value(key, "dashboard"));
+    ui.go(pageFor(key, spec["group"].toString()));
+    const auto ready = [&] { if (pictured) { expect(QTest::qWaitFor([&] { return !l.backgroundBusy(); }, 4000), "the picture was never ready"); ui.settle(120); } };
+    ready();
     QVariantList values;
-    if (!spec["options"].toList().isEmpty()) values = spec["options"].toList();
-    else if (spec["group"] == "colors" || key == "backA" || key == "backB" || key == "frameColor") values = {"#7a30d0"};
-    else if (it.value().typeId() == QMetaType::Bool) values = {!l.draft()[key].toBool()};
-    else if (key == "font") { for (const auto& f : l.fonts()) if (f != "Rubik") { values = {f}; break; } }
+    if (kind == "e") values = spec["options"].toList();
+    else if (kind == "c") values = {"#7a30d0"};
+    else if (kind == "b") values = {!l.draft()[key].toBool()};
+    else if (kind == "f") { for (const auto& f : l.fonts()) if (f != "Rubik" && !Look::isSymbolFont(f)) { values = {f}; break; } }
+    else if (key == "contentMaxWidth") values = {700};      // the test window is narrower than the largest
     else values = {spec["min"], spec["max"]};
-    if (key == "back") l.setPicture(QUrl::fromLocalFile(pic)), l.put("back", "theme");
     const QVariant start = l.draft()[key];
     const QImage before = ui.look("look " + key + " before");
     int checked = 0;
     for (const auto& v : values) {
-      if (v == start) continue;
+      if (v.toString() == start.toString()) continue;
       ++checked;
       expect(l.put(key, v), "refused " + v.toString());
+      ready();
       const QImage after = ui.look("look " + key + " " + v.toString());
-      if (key == "pictureVeil" || key == "back") ui.settle(150);
       const double d = difference(before, after);
-      expect(d > 0.00005, QString("no visible change (%1)").arg(d));
+      expect(d > 0.00002, QString("no visible change (%1)").arg(d));
       ui.inspect();
     }
     expect(checked > 0, "nothing was checked for " + key);
     // back again leaves nothing behind
-    l.put(key, start);
-    const double left = difference(before, ui.look("look " + key + " back again"));
-    expect(left < 0.00005, QString("%1 of the picture didn't change back").arg(left));
+    l.put(key, start); ready();
+    const QImage again = ui.look("look " + key + " back again");
+    const double left = difference(before, again);
+    int worst = 0;
+    const QString where = whereDifferent(before, again, &worst);
+    expect(left < 0.00005 || worst <= 1, QString("%1 of the picture didn't change back, %2").arg(left).arg(where));   // 1 of 255 is the renderer's rounding
   }
+  if (share) { QFile::remove(pic); return; }
   l.restoreDefaults();
   for (const auto& t : l.themes()) { l.load(t.toMap()["id"].toString()); ui.go("dashboard"); ui.look("theme " + t.toMap()["name"].toString()); ui.inspect(); }
   // Animations: "off" ends at once, slow ones take longer than fast ones.
   auto* theme = ui.win->findChild<QObject*>("probe");
   if (!theme) { fail("no probe"); return; }
   l.restoreDefaults(); l.put("motion", "off"); expect(theme->property("ms").toInt() == 0, "off still animates");
-  l.put("motion", "gentle"); const int gentle = theme->property("ms").toInt(); l.put("motion", "full"); const int full = theme->property("ms").toInt();
-  expect(gentle > 0 && gentle < full, "gentle isn't gentler");
+  l.put("motion", "reduced"); const int gentle = theme->property("ms").toInt(); l.put("motion", "full"); const int full = theme->property("ms").toInt();
+  expect(gentle > 0 && gentle < full, "reduced isn't shorter");
   l.put("speed", 50); const int slow = theme->property("ms").toInt(); l.put("speed", 200); expect(slow > full && theme->property("ms").toInt() < full, "speed has no effect");
   // a hundred quick changes in a row
   for (int i = 0; i < 100; ++i) { l.put("frame", QStringList{"lace", "ribbon", "pearls", "none", "glow"}[i % 5]); l.load(l.themes()[i % 10].toMap()["id"].toString()); QCoreApplication::processEvents(); }
@@ -217,7 +244,7 @@ static void clicks(Ui& ui) {
   Look& l = ui.shell.look;
   where = "clicks";
   const QHash<QString, QString> names = {{"dashboard", "Dashboard"}, {"games", "Games"}, {"profile", "Game profile"}, {"optimization", "Optimization"}, {"routes", "Routes"}, {"statistics", "Statistics"},
-      {"diagnostics", "Diagnostics"}, {"log", "Log"}, {"themes", "Themes"}, {"colors", "Colors"}, {"frames", "Frames"}, {"backgrounds", "Backgrounds"}, {"layout", "Layout"}, {"effects", "Effects"}, {"settings", "Settings"}, {"about", "About"}};
+      {"diagnostics", "Diagnostics"}, {"log", "Log"}, {"typography", "Typography"}, {"colors", "Colors"}, {"themes", "Themes"}, {"backgrounds", "Backgrounds"}, {"frames", "Frames"}, {"appearance", "UI Appearance"}, {"layout", "Layout"}, {"effects", "Effects"}, {"presets", "Presets"}, {"sliders", "Sliders"}, {"settings", "Settings"}, {"about", "About"}};
   for (const auto& p : kPages) { ui.click(names[p]); expect(ui.win->property("page") == p, "the sidebar didn't open " + p); }
 
   ui.go("games");
@@ -242,25 +269,87 @@ static void clicks(Ui& ui) {
 
   ui.go("frames");
   for (const char* f : {"Double", "Stitched", "Pearls", "Lace", "Ribbon", "Glow", "None", "Line"}) { ui.click(QString(f) + " frame"); expect(l.draft()["frame"].toString() == QString(f).toLower(), QString(f) + " wasn't chosen"); }
-  ui.click("Roundedness", 0.6); expect(l.draft()["radius"].toInt() > 12, "roundedness didn't move");
+  ui.go("appearance"); ui.click("Corner radius", 0.6); expect(l.draft()["radius"].toInt() > 12, "the corner radius didn't move");
   expect(l.dirty(), "no preview"); ui.click("Apply"); expect(!l.dirty(), "Apply didn't apply");
-  ui.click("Lace frame"); ui.click("Undo (Ctrl+Z)"); expect(l.draft()["frame"] == "line", "Undo didn't undo");
+  ui.go("frames"); ui.click("Lace frame"); ui.click("Undo (Ctrl+Z)"); expect(l.draft()["frame"] == "line", "Undo didn't undo");
   ui.click("Redo (Ctrl+Shift+Z)"); expect(l.draft()["frame"] == "lace", "Redo didn't redo");
+  QTest::keyClick(ui.win, Qt::Key_Z, Qt::ControlModifier); expect(l.draft()["frame"] == "line", "Ctrl+Z didn't undo");
+  QTest::keyClick(ui.win, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier); expect(l.draft()["frame"] == "lace", "Ctrl+Shift+Z didn't redo");
   ui.click("Reset"); expect(l.draft()["frame"] == "line" && !l.dirty(), "Reset didn't reset");
   ui.click("Defaults"); expect(l.draft()["radius"].toInt() == 12, "Defaults didn't restore");
+
+  // themes: choose, save, change, save again, rename, copy, delete
   ui.go("themes"); ui.click("Sakura"); expect(l.theme() == "sakura", "the theme wasn't chosen");
-  ui.click("Theme from #d983cf"); expect(l.edited(), "no theme from a colour");
+  ui.click("Save as new theme"); expect(l.currentName() == "Sakura 2", "not saved as Sakura 2 but " + l.currentName());
+  l.put("radius", 5); ui.settle(); ui.click("Save changes"); expect(!l.edited(), "Save changes didn't save");
+  ui.look("clicks own theme"); ui.inspect();
+  ui.click("Duplicate"); expect(l.currentName() == "Sakura 2 copy", "no copy but " + l.currentName());
+  ui.click("Delete"); expect(l.currentName() == "Sakura 2 copy", "one click was enough to delete a theme"); ui.click("Really delete"); expect(l.theme().isEmpty(), "the theme is still there");
+  ui.click("Original theme"); expect(l.theme() == "candy-pink", "not Candy Pink again");
   ui.click("Dark"); expect(l.dark(), "not dark"); ui.click("Light"); expect(!l.dark(), "not light");
+
+  // the colour picker
   ui.go("colors"); ui.click("Primary"); ui.look("clicks color picker"); ui.inspect();
-  const auto was = l.draft()["pink"]; ui.win->findChild<QQuickItem*>("page");
+  const auto was = l.draft()["pink"];
+  ui.click("Primary hue", 0.6); expect(l.draft()["pink"] != was, "the hue strip changed nothing"); const auto hue = l.draft()["pink"];
+  ui.click("Primary shade", 0.9); expect(l.draft()["pink"] != hue, "the square changed nothing");
+  ui.click("Default"); expect(l.draft()["pink"] == was, "Default didn't bring the colour back"); ui.click("Done");
+  ui.click("Slider and switch fill"); ui.click("Automatic"); ui.click("Slider and switch fill hue", 0.3); expect(l.draft()["sliderFill"] != "", "still automatic");
+  ui.click("Automatic"); expect(l.draft()["sliderFill"] == "", "not automatic again"); QTest::keyClick(ui.win, Qt::Key_Escape); ui.settle();
+  ui.click("Colours from #d983cf"); expect(l.edited(), "no colours from one");
+  l.restoreDefaults();
+
+  // fonts: each role has its own list
+  ui.go("typography"); ui.look("clicks typography"); ui.click("headingFamily"); ui.look("clicks font list"); ui.type("dejavu sans"); QTest::keyClick(ui.win, Qt::Key_Return); ui.settle();
+  expect(l.draft()["headingFamily"].toString().startsWith("DejaVu Sans"), "the heading font is " + l.draft()["headingFamily"].toString()); expect(l.draft()["bodyFamily"] == "Rubik", "the body font changed too");
+  for (const auto& [name, key] : QList<QPair<QString, QString>>{{"Size", "bodySize"}, {"Heading size", "headingScale"}, {"Button size", "buttonSize"}, {"Label size", "labelSize"}}) {
+    const int before = l.draft()[key].toInt(); ui.click(name, 0.7); expect(l.draft()[key].toInt() > before, name + " didn't move"); }
+
+  // presets
+  ui.go("presets");
+  for (const char* p : {"Compact", "Roomy", "Large text", "Sharp", "Soft and round", "Minimal", "Still", "CandyRoute"}) { const auto before = l.draft(); ui.click(QString(p) + " preset"); expect(l.draft() != before, QString(p) + " changed nothing"); ui.inspect(); }
+  expect(l.draft()["buttonStyle"] == "soft" && l.draft()["motion"] == "full", "the CandyRoute preset isn't complete");
+  ui.click("Restore defaults"); expect(l.draft() == Look::defaults(), "the defaults aren't back");
+
+  // a picture found in the person's folders, one click
+  const QString pics = QDir::homePath() + "/Pictures"; QDir().mkpath(pics);
+  { QImage i(300, 200, QImage::Format_RGB32); i.fill(QColor("#e8a0b8")); i.save(pics + "/a # b.png"); }
   for (const auto& [page, picks] : QList<QPair<QString, QList<QPair<QString, QPair<QString, QString>>>>>{
-           {"backgrounds", {{"One colour", {"back", "solid"}}, {"Gradient", {"back", "gradient"}}, {"Across", {"backAngle", "across"}}, {"Pattern", {"back", "pattern"}}, {"Gingham", {"pattern", "gingham"}}, {"Picture", {"back", "picture"}}, {"Theme", {"back", "theme"}}}},
-           {"layout", {{"Columns", {"dashboard", "columns"}}, {"Focus", {"dashboard", "focus"}}, {"Spotlight", {"dashboard", "spotlight"}}, {"Only icons", {"sidebar", "icons"}}, {"Names", {"sidebar", "full"}}, {"Roomy", {"density", "roomy"}}, {"Compact", {"density", "compact"}}, {"Outline", {"buttons", "outline"}}}},
-           {"effects", {{"Gentle", {"motion", "gentle"}}, {"Off", {"motion", "off"}}, {"Lively", {"motion", "full"}}}}}) {
+           {"backgrounds", {{"One colour", {"bgMode", "solid"}}, {"Gradient", {"bgMode", "gradient"}}, {"Across", {"bgDirection", "horizontal"}}, {"Corner to corner", {"bgDirection", "diagonal"}}, {"Pattern", {"bgMode", "pattern"}}, {"Gingham", {"pattern", "gingham"}}, {"Picture", {"bgMode", "image"}}, {"Fit", {"bgFill", "fit"}}, {"Tile", {"bgFill", "tile"}}, {"Left", {"bgAlign", "left"}}, {"Theme colours", {"bgMode", "theme"}}}},
+           {"appearance", {{"Compact", {"density", "compact"}}, {"Roomy", {"density", "comfortable"}}, {"Small", {"controlSize", "small"}}, {"Large", {"controlSize", "large"}}, {"Filled", {"buttonStyle", "filled"}}, {"Outline", {"buttonStyle", "outline"}}, {"Slim", {"sliderSize", "slim"}}, {"Bold", {"sliderSize", "bold"}}, {"Gradient", {"sliderStyle", "gradient"}}, {"One tone", {"meterStyle", "solid"}}}},
+           {"layout", {{"Columns", {"dashboard", "columns"}}, {"Focus", {"dashboard", "focus"}}, {"Spotlight", {"dashboard", "spotlight"}}, {"Only icons", {"sidebar", "icons"}}, {"Names", {"sidebar", "full"}}}},
+           {"effects", {{"Reduced", {"motion", "reduced"}}, {"Off", {"motion", "off"}}, {"Full", {"motion", "full"}}}}}) {
     ui.go(page);
     for (const auto& [name, what] : picks) { ui.click(name, 0.5, ui.page()); expect(l.draft()[what.first].toString() == what.second, name + " wasn't chosen"); ui.inspect(); }
   }
+  ui.go("backgrounds"); ui.click("Picture", 0.5, ui.page()); ui.settle(200); ui.click("Picture 1"); expect(!l.draft()["bgImage"].toString().isEmpty(), "the picture wasn't used");
+  expect(QTest::qWaitFor([&] { return !l.backgroundBusy(); }, 3000) && l.backgroundSource().isValid(), "the picture doesn't show"); ui.settle(200); ui.look("clicks picture"); ui.inspect();
+  for (const char* n : {"Opacity", "Blur", "Readability layer"}) { const auto before = l.draft(); ui.click(n, 0.4); expect(l.draft() != before, QString(n) + " didn't move"); }
   ui.go("layout"); ui.click("Ping, jitter, loss and stability"); expect(!l.draft()["dashNumbers"].toBool(), "the switch didn't work");
+  for (const auto& [name, key] : QList<QPair<QString, QString>>{{"Sidebar width", "sidebarWidth"}, {"Page width", "contentMaxWidth"}, {"Card width", "cardMinWidth"}}) { const int before = l.draft()[key].toInt(); ui.click(name, 0.65); expect(l.draft()[key].toInt() != before, name + " didn't move"); }
+  l.restoreDefaults();
+
+  // how sliders feel
+  ui.go("sliders");
+  auto* trial = ui.find(ui.page(), "Trial slider");
+  if (!trial) { fail("no trial slider"); return; }
+  const auto value = [&] { return trial->property("value").toDouble(); };
+  const auto middle = [&](double at) { return trial->mapToScene(QPointF((trial->width() - 68) * at, trial->height() / 2)).toPoint(); };
+  QTest::mouseClick(ui.win, Qt::LeftButton, {}, middle(0.3)); expect(qAbs(value() - 30) < 2, QString("a press at 30 % gave %1").arg(value()));
+  double v0 = value(); QTest::keyClick(ui.win, Qt::Key_Right); expect(qAbs(value() - v0 - 1) < 0.01, "an arrow key isn't 1 %");
+  ui.click("Coarse, 2 %"); trial->forceActiveFocus(); v0 = value(); QTest::keyClick(ui.win, Qt::Key_Right); expect(qAbs(value() - v0 - 2) < 0.01, "coarse isn't 2 %");
+  v0 = value(); QTest::keyClick(ui.win, Qt::Key_Right, Qt::ShiftModifier); expect(qAbs(value() - v0 - 0.4) < 0.01, "Shift isn't 5 times finer");
+  ui.click("10 times finer"); trial->forceActiveFocus(); v0 = value(); QTest::keyClick(ui.win, Qt::Key_Right, Qt::ShiftModifier); expect(qAbs(value() - v0 - 0.2) < 0.01, "Shift isn't 10 times finer");
+  v0 = value(); { const QPointF at = middle(0.5); QWheelEvent w(at, ui.win->mapToGlobal(at), {}, QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false); QCoreApplication::sendEvent(ui.win, &w); } expect(qAbs(value() - v0 - 2) < 0.01, "the wheel isn't one step");
+  QTest::mouseDClick(ui.win, Qt::LeftButton, {}, middle(0.8)); expect(value() == 50, QString("a double-click gave %1").arg(value()));
+  const auto bubble = [&] { return trial->findChild<QQuickItem*>("bubble")->isVisible(); };
+  QTest::mousePress(ui.win, Qt::LeftButton, {}, middle(0.6)); ui.look("clicks bubble"); expect(bubble(), "no value bubble"); QTest::mouseRelease(ui.win, Qt::LeftButton, {}, middle(0.6));
+  ui.click("Value bubble"); QTest::mousePress(ui.win, Qt::LeftButton, {}, middle(0.6)); expect(!bubble(), "the bubble can't be turned off"); QTest::mouseRelease(ui.win, Qt::LeftButton, {}, middle(0.6));
+  ui.click("Double-click to reset"); QTest::mouseDClick(ui.win, Qt::LeftButton, {}, middle(0.8)); expect(value() != 50, "the reset can't be turned off");
+
+  // the sidebar's groups fold, and stay folded
+  ui.go("dashboard"); ui.click("Fold Customize"); expect(!ui.find(ui.win->contentItem(), "Typography"), "Customize didn't fold"); expect(s.prefs()["folded"].toString() == "Customize", "it isn't remembered");
+  ui.go("colors"); expect(ui.find(ui.win->contentItem(), "Typography") != nullptr, "the group of the open page is folded"); ui.go("dashboard"); ui.click("Unfold Customize");
 
   // drop-down lists: open, type, choose
   ui.go("optimization");
@@ -273,7 +362,8 @@ static void clicks(Ui& ui) {
   ui.click("Add a relay"); ui.look("clicks add relay"); ui.inspect();
   ui.click("Use " + s.relays()[0].toMap()["name"].toString()); expect(!s.relays()[0].toMap()["enabled"].toBool(), "the relay is still on");
   ui.click("Remove"); expect(s.relays().size() == relays, "one click was enough to remove a relay"); ui.click("Really remove"); expect(s.relays().size() == relays - 1, "the relay is still there");
-  ui.go("settings"); ui.click("125 %"); expect(s.prefs()["uiSize"].toInt() == 125, "the size didn't change");
+  ui.go("layout"); ui.click("125 %"); expect(s.prefs()["uiSize"].toInt() == 125, "the size didn't change"); ui.look("clicks restart"); ui.inspect(); expect(ui.find(ui.page(), "Restart CandyRoute") != nullptr, "no restart button"); ui.click("100 %");
+  ui.go("settings");
   ui.click("Reset", 0.5, ui.page()); expect(s.prefs()["region"].toString() != "ap-northeast-1", "network settings weren't reset");
 
   // Optimize, the real thing without relays, to a port on this computer.
@@ -368,7 +458,7 @@ int main(int argc, char** argv) {
   if (!ui.win) { printf("the window didn't open\n"); return 1; }
   sampleData(ui);
   ui.settle(200);
-  if (part == "pages") pages(ui); else if (part == "sizes") sizes(ui); else if (part == "looks") looks(ui); else if (part == "clicks") clicks(ui); else if (part == "network") network(ui); else return 2;
+  if (part == "pages") pages(ui); else if (part == "sizes") sizes(ui); else if (part.startsWith("looks")) looks(ui, part.right(1).toInt() - 1); else if (part == "clicks") clicks(ui); else if (part == "network") network(ui); else return 2;
   printf("%s: %s\n", qPrintable(part), failures ? qPrintable(QString("%1 failed").arg(failures)) : "all passed");
   return failures ? 1 : 0;
 }

@@ -20,13 +20,13 @@ Item {
     implicitHeight: col.implicitHeight + 2 * pad
 
     Shade {}
-    Rectangle { anchors.fill: parent; radius: Theme.radius; color: Theme.alpha(Theme.t.card, Theme.cardAlpha) }
+    Rectangle { anchors.fill: parent; radius: Theme.radius; color: Theme.alpha(Theme.t.panel, Theme.cardAlpha) }
     FrameItem {
         anchors.fill: parent
         kind: card.framed ? Theme.t.frame : (Theme.t.frame === "none" ? "none" : "line")
-        color: card.framed ? Theme.t.frameColor : Theme.t.hairline
-        fill: Theme.t.card
-        thickness: card.framed ? Theme.t.frameWidth : 1
+        color: card.framed ? Theme.t.frameColor : Theme.t.lineSoft
+        fill: Theme.t.panel
+        thickness: card.framed ? Theme.frameWidth : Theme.t.border
         radius: Theme.radius
     }
     Column {
@@ -44,7 +44,7 @@ Item {
                 id: badge
                 visible: card.icon.length > 0
                 width: 28; height: 28; radius: Theme.r(9)
-                color: Theme.t.blush
+                color: Theme.t.baby
                 Image { anchors.centerIn: parent; source: card.icon.length ? Theme.icon(card.icon) : ""; width: 16; height: 16; sourceSize: Qt.size(32, 32) }
             }
             Column {

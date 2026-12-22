@@ -8,6 +8,8 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonDocument>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QUrl>
@@ -17,7 +19,9 @@ namespace {
 const QVariantMap kDefaults = {
     {"page", "dashboard"}, {"game", ""}, {"window", ""}, {"uiSize", 100}, {"region", "eu-central-1"},
     {"compareSec", 10}, {"probeRate", 1}, {"autoSwitch", true}, {"minGainMs", 5}, {"minGainPct", 8},
-    {"holdSec", 15}, {"cooldownSec", 60}, {"useLines", true}, {"wifiPower", true}, {"autoStart", false}, {"stopOnExit", true}};
+    {"holdSec", 15}, {"cooldownSec", 60}, {"useLines", true}, {"wifiPower", true}, {"autoStart", false}, {"stopOnExit", true},
+    {"folded", ""}, {"sliderBubble", true}, {"wheelStep", "normal"}, {"fineFactor", 5}, {"doubleClickReset", true}};
+const QStringList kOwn = {"page", "game", "window", "uiSize", "folded", "sliderBubble", "wheelStep", "fineFactor", "doubleClickReset"};   // not about the network
 constexpr int kMaxSessions = 300, kMaxLog = 400;
 
 // A saved value of the wrong type or a silly size must not break anything.
@@ -27,12 +31,13 @@ QVariant checked(const QString& key, const QVariant& v) {
   if (def.typeId() == QMetaType::Bool) return v.typeId() == QMetaType::Bool ? v : QVariant();
   if (def.typeId() == QMetaType::Int) {
     static const QHash<QString, QPair<int, int>> range = {{"uiSize", {80, 200}}, {"compareSec", {5, 60}}, {"probeRate", {1, 5}}, {"minGainMs", {1, 100}},
-                                                          {"minGainPct", {0, 80}}, {"holdSec", {5, 120}}, {"cooldownSec", {10, 600}}};
+                                                          {"minGainPct", {0, 80}}, {"holdSec", {5, 120}}, {"cooldownSec", {10, 600}}, {"fineFactor", {5, 10}}};
     bool ok = false;
     const double n = v.toDouble(&ok);
     const auto r = range.value(key);
     return ok ? QVariant(int(qBound(double(r.first), n, double(r.second)))) : QVariant();
   }
+  if (key == "wheelStep" && !QStringList{"fine", "normal", "coarse"}.contains(v.toString())) return {};
   return v.toString().left(200);
 }
 }  // namespace
@@ -62,6 +67,7 @@ Store::Store(QObject* parent) : QObject(parent), prefs_(kDefaults) {
     if (const QVariant v = checked(it.key(), it.value().toVariant()); v.isValid()) prefs_[it.key()] = v;
   relays_ = readJson(configDir() + "/relays.json").toArray();
   sessions_ = readJson(dataDir() + "/sessions.json").toArray().toVariantList();
+  sizeAtStart_ = prefs_["uiSize"].toInt();
   save_.setSingleShot(true);
   save_.setInterval(400);
   connect(&save_, &QTimer::timeout, this, [this] { writeJson(configDir() + "/settings.json", QJsonObject::fromVariantMap(prefs_)); });
@@ -80,11 +86,21 @@ void Store::setPref(const QString& key, const QVariant& value) {
 }
 
 void Store::resetPrefs() {
-  const QVariant window = prefs_.value("window"), game = prefs_.value("game"), page = prefs_.value("page");
-  prefs_ = kDefaults;
-  prefs_["window"] = window; prefs_["game"] = game; prefs_["page"] = page;
+  for (auto it = kDefaults.begin(); it != kDefaults.end(); ++it) if (!kOwn.contains(it.key())) prefs_[it.key()] = it.value();
   save_.start();
   emit prefsChanged();
+}
+
+void Store::restart() {
+  if (save_.isActive()) { save_.stop(); writeJson(configDir() + "/settings.json", QJsonObject::fromVariantMap(prefs_)); }
+  // the new window sets its own size; this one's must not be passed on
+  auto env = QProcessEnvironment::systemEnvironment();
+  if (sizeAtStart_ != 100) env.remove("QT_SCALE_FACTOR");
+  QProcess p;
+  p.setProgram(QCoreApplication::applicationFilePath());
+  p.setProcessEnvironment(env);
+  if (p.startDetached()) QCoreApplication::quit();
+  else say(tr("CandyRoute couldn't start again by itself. Close and open it."));
 }
 
 // ---- relays --------------------------------------------------------------

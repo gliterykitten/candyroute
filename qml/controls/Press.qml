@@ -17,5 +17,5 @@ MouseArea {
     Accessible.role: Accessible.Button
     Accessible.name: name
     Accessible.onPressAction: act()
-    Rectangle { visible: m.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: m.radius + 3; color: "transparent"; border.color: Theme.alpha(Theme.t.hot, 0.75); border.width: 2 }
+    Rectangle { visible: m.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: m.radius + 3; color: "transparent"; border.color: Theme.alpha(Theme.t.focus, 0.75); border.width: 2 }
 }

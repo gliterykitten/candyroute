@@ -19,6 +19,7 @@ class Store : public QObject {
   Q_PROPERTY(QVariantList sessions READ sessions NOTIFY sessionsChanged)
   Q_PROPERTY(QStringList log READ log NOTIFY logChanged)
   Q_PROPERTY(QString version READ version CONSTANT)
+  Q_PROPERTY(int sizeAtStart READ sizeAtStart CONSTANT)                 // the interface size this window was opened with
 
  public:
   explicit Store(QObject* parent = nullptr);
@@ -26,7 +27,9 @@ class Store : public QObject {
 
   QVariantMap prefs() const { return prefs_; }
   Q_INVOKABLE void setPref(const QString& key, const QVariant& value);
-  Q_INVOKABLE void resetPrefs();
+  Q_INVOKABLE void resetPrefs();                                        // the network ones
+  int sizeAtStart() const { return sizeAtStart_; }
+  Q_INVOKABLE void restart();                                           // closes and starts CandyRoute again
 
   QVariantList relays() const;                                          // without the keys
   Q_INVOKABLE QString addRelay(const QString& name, const QString& conf);   // "" or what is wrong
@@ -46,6 +49,8 @@ class Store : public QObject {
   void note(const QString& text);                                       // log only
   Q_INVOKABLE void copy(const QString& text) const;
   Q_INVOKABLE QString readText(const QString& resource) const;
+  Q_INVOKABLE static QString path(const QUrl& file) { return file.toLocalFile(); }
+  Q_INVOKABLE static QUrl address(const QString& path) { return QUrl::fromLocalFile(path); }
   QString version() const { return QStringLiteral(CR_VERSION); }
 
   static QString configDir();
@@ -63,6 +68,7 @@ class Store : public QObject {
  private:
   void saveRelays();
   QVariantMap prefs_;
+  int sizeAtStart_ = 100;
   QJsonArray relays_;
   QVariantList sessions_;
   QStringList log_;

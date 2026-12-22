@@ -20,7 +20,10 @@ Page {
         property var format: Theme.ms
         property color c
         height: 16
-        Rectangle { height: 10; radius: 5; anchors.verticalCenter: parent.verticalCenter; color: bar.c; width: Theme.has(bar.v) ? Math.max(4, (bar.width - 70) * bar.v / bar.longest) : 0 }
+        property bool strong: false
+        readonly property bool fade: strong && Theme.t.meterStyle === "gradient"
+        Rectangle { height: 10; radius: 5; anchors.verticalCenter: parent.verticalCenter; width: Theme.has(bar.v) ? Math.max(4, (bar.width - 70) * bar.v / bar.longest) : 0
+                    gradient: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: bar.fade ? Theme.t.meterLow : bar.c } GradientStop { position: 0.5; color: bar.fade ? Theme.t.meterMid : bar.c } GradientStop { position: 1; color: bar.c } } }
         T { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; kind: "tiny"; text: bar.format(bar.v) }
     }
     component Compare: Column {      // two bars per number, both measured during the same time
@@ -40,10 +43,10 @@ Page {
                 width: cmp.width; height: 36
                 T { width: 92; anchors.verticalCenter: parent.verticalCenter; text: line.modelData[0]; font.pixelSize: Theme.fsSmall }
                 Bar { x: 100; width: line.width - 100; y: 1; v: line.a; longest: line.most; format: line.modelData[2]; c: Theme.direct }
-                Bar { x: 100; width: line.width - 100; y: 19; v: line.b; longest: line.most; format: line.modelData[2]; c: Theme.t.hot }
+                Bar { x: 100; width: line.width - 100; y: 19; v: line.b; longest: line.most; format: line.modelData[2]; c: Theme.best; strong: true }
             }
         }
-        Row { spacing: 16; Repeater { model: [["Direct", Theme.direct], [cmp.usedName, Theme.t.hot]]
+        Row { spacing: 16; Repeater { model: [["Direct", Theme.direct], [cmp.usedName, Theme.best]]
               Row { required property var modelData; spacing: 6; Rectangle { width: 12; height: 6; radius: 3; color: parent.modelData[1]; anchors.verticalCenter: parent.verticalCenter } T { kind: "tiny"; text: parent.modelData[0] } } } }
     }
 
@@ -57,12 +60,12 @@ Page {
         width: parent.width; title: "Every route, live"; icon: "pulse"; visible: Optimizer.state === "active"
         ChartItem {
             width: parent.width; height: 210; span: 180
-            grid: Theme.t.hairline; label: Theme.t.dim; lost: Theme.t.alert; family: Theme.font; fontSize: Theme.fsTiny
-            readonly property var shades: [Theme.direct, Theme.t.hot, Theme.t.second, Theme.t.pink, Theme.t.accentText]
+            grid: Theme.t.lineSoft; label: Theme.t.textDim; lost: Theme.lost; family: Theme.t.labelFamily; fontSize: Theme.fsTiny
+            readonly property var shades: [Theme.direct, Theme.best, Theme.t.lilac, Theme.t.pink, Theme.t.roseText]
             lines: Optimizer.routes.filter(r => r.ready).map(r => ({ color: shades[r.slot % 5], width: r.used ? 2.6 : 1.6, values: Optimizer.series(r.slot) }))
         }
         Flow { width: parent.width; spacing: 16; Repeater { model: Optimizer.routes.filter(r => r.ready)
-               Row { required property var modelData; spacing: 6; Rectangle { width: 12; height: 4; radius: 2; anchors.verticalCenter: parent.verticalCenter; color: [Theme.direct, Theme.t.hot, Theme.t.second, Theme.t.pink, Theme.t.accentText][modelData.slot % 5] } T { kind: "tiny"; text: modelData.name } } } }
+               Row { required property var modelData; spacing: 6; Rectangle { width: 12; height: 4; radius: 2; anchors.verticalCenter: parent.verticalCenter; color: [Theme.direct, Theme.best, Theme.t.lilac, Theme.t.pink, Theme.t.roseText][modelData.slot % 5] } T { kind: "tiny"; text: modelData.name } } } }
     }
     Card {
         width: parent.width; title: "Past sessions"; icon: "log"; subtitle: "Kept on this computer only"
@@ -81,7 +84,7 @@ Page {
                 readonly property var u: modelData.used
                 readonly property var gain: Theme.has(d.ping) && Theme.has(u.ping) ? d.ping - u.ping : null
                 width: parent.width; height: open ? 56 + more.height + 12 : 50; radius: Theme.r(10); clip: true
-                color: Theme.alpha(Theme.t.well, 0.6); border.color: Theme.t.hairline
+                color: Theme.alpha(Theme.t.well, 0.6); border.color: Theme.t.lineSoft
                 Behavior on height { NumberAnimation { duration: Theme.quick } }
                 Item {
                     width: parent.width; height: 50

@@ -12,20 +12,21 @@ Rectangle {
     signal edited()
     implicitWidth: 230; implicitHeight: Theme.ctl
     radius: Theme.r(9)
-    color: input.activeFocus ? Theme.t.card : Theme.t.well
-    border.color: input.activeFocus ? Theme.t.hot : Theme.t.line
+    border.width: Theme.line
+    color: input.activeFocus ? Theme.t.panel : Theme.t.well
+    border.color: input.activeFocus ? Theme.t.focus : Theme.t.line
     Image { id: ic; visible: f.icon.length > 0; source: visible ? Theme.icon(f.icon) : ""; x: 9; anchors.verticalCenter: parent.verticalCenter; width: 14; height: 14; sourceSize: Qt.size(28, 28) }
     TextInput {
         id: input
         anchors.left: parent.left; anchors.leftMargin: ic.visible ? 30 : 11; anchors.right: clear.left; anchors.rightMargin: 4; anchors.verticalCenter: parent.verticalCenter
         clip: true; selectByMouse: true; maximumLength: 200; activeFocusOnTab: true
-        color: Theme.t.text; selectionColor: Theme.t.pink; selectedTextColor: Theme.t.onPink
-        font.family: Theme.font; font.pixelSize: Theme.fsSmall
+        color: Theme.t.text; selectionColor: Theme.t.pink; selectedTextColor: Theme.t.onAccent
+        font.family: Theme.t.labelFamily; font.pixelSize: Theme.fsSmall; font.weight: Theme.t.labelWeight
         onAccepted: f.accepted()
         onTextEdited: f.edited()
         onTextChanged: if (!activeFocus) cursorPosition = 0      // a long value shows its beginning
         onActiveFocusChanged: if (!activeFocus) cursorPosition = 0
-        T { visible: !input.text.length; text: f.hint; kind: "dim"; width: parent.width; elide: Text.ElideRight }
+        T { visible: !input.text.length; text: f.hint; kind: "dim"; color: Theme.t.textFaint; width: parent.width; elide: Text.ElideRight }
         Accessible.name: f.hint
     }
     Item {

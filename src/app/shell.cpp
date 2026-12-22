@@ -6,6 +6,7 @@
 #include <QGuiApplication>
 #include <QIcon>
 #include <QImageReader>
+#include <QPainter>
 #include <QBuffer>
 #include <QQmlApplicationEngine>
 #include <QQuickImageProvider>
@@ -49,6 +50,16 @@ class Patterns : public QQuickImageProvider {
   Patterns() : QQuickImageProvider(QQuickImageProvider::Image) {}
   QImage requestImage(const QString& id, QSize* size, const QSize&) override {
     const auto w = id.split('/');
+    if (w.value(0) == "glow") {      // a soft round light, once per colour
+      QImage img(512, 512, QImage::Format_ARGB32_Premultiplied);
+      img.fill(Qt::transparent);
+      QRadialGradient g(256, 256, 256);
+      for (int i = 0; i <= 8; ++i) { QColor c("#" + w.value(1)); const float t = 1 - i / 8.0F; c.setAlphaF(0.55F * t * t * (3 - 2 * t)); g.setColorAt(i / 8.0, c); }
+      QPainter p(&img);
+      p.fillRect(img.rect(), g);
+      if (size) *size = img.size();
+      return img;
+    }
     const QString a = "#" + w.value(1), b = "#" + w.value(2), heart = "M0 7C-9 0-7-7-3-7Q-1-7 0-4.500 1-7 3-7C7-7 9 0 0 7z";
     static const QHash<QString, QString> tiles = {
         {"hearts", "<g fill='A'><path transform='translate(16 18)' d='H'/><path transform='translate(48 50) scale(.75)' d='H'/></g>"},
@@ -66,7 +77,8 @@ class Patterns : public QQuickImageProvider {
 };
 
 Shell::Shell() : optimizer(&store, &library) {
-  for (const char* w : {"Regular", "Medium", "SemiBold", "Bold"}) QFontDatabase::addApplicationFont(QString(":/assets/fonts/Rubik-%1.ttf").arg(w));
+  for (const char* w : {"Light", "Regular", "Medium", "SemiBold", "Bold", "ExtraBold"}) QFontDatabase::addApplicationFont(QString(":/assets/fonts/Rubik-%1.ttf").arg(w));
+  look.init();
   qmlRegisterSingletonInstance("CandyRoute", 1, 0, "Store", &store);
   qmlRegisterSingletonInstance("CandyRoute", 1, 0, "Look", &look);
   qmlRegisterSingletonInstance("CandyRoute", 1, 0, "Library", &library);

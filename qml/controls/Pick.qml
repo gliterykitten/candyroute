@@ -2,6 +2,7 @@
 // A drop-down list: [{id, text}]. The list opens above everything else and
 // can be searched by typing when it is long.
 import QtQuick
+import CandyRoute 1.0
 import ".."
 
 Rectangle {
@@ -9,16 +10,18 @@ Rectangle {
     property var model: []
     property string current: ""
     property string hint: "Choose…"
+    property string name: ""
     readonly property var item: { for (const m of model) if (m.id === current) return m; return null }
     signal picked(string id)
     implicitWidth: 230; implicitHeight: Theme.ctl
     radius: Theme.r(9)
-    color: ma.containsMouse ? Theme.t.hover : Theme.t.card
-    border.color: list.visible ? Theme.t.hot : Theme.t.line
+    border.width: Theme.line
+    color: ma.containsMouse || list.visible ? Theme.t.panelHi : Theme.t.panel
+    border.color: list.visible ? Theme.t.focus : Theme.t.line
     T { anchors.left: parent.left; anchors.leftMargin: 11; anchors.right: ch.left; anchors.rightMargin: 6; anchors.verticalCenter: parent.verticalCenter
-        text: p.item ? p.item.text : p.hint; font.pixelSize: Theme.fsSmall; font.weight: Font.Medium; elide: Text.ElideRight; color: p.item ? Theme.t.text : Theme.t.dim }
+        text: p.item ? p.item.text : p.hint; kind: "button"; elide: Text.ElideRight; font.family: p.item && p.item.font && !Look.isSymbolFont(p.item.font) ? p.item.font : Theme.t.buttonFamily; color: p.item ? Theme.t.text : Theme.t.textDim }
     Image { id: ch; anchors.right: parent.right; anchors.rightMargin: 9; anchors.verticalCenter: parent.verticalCenter; source: Theme.icon("chevron"); width: 12; height: 12; sourceSize: Qt.size(24, 24); rotation: list.visible ? 180 : 0 }
-    Press { id: ma; radius: p.radius; name: p.item ? p.item.text : p.hint; onAct: list.visible ? list.close() : list.open(); Accessible.role: Accessible.ComboBox }
+    Press { id: ma; radius: p.radius; name: p.name || (p.item ? p.item.text : p.hint); onAct: list.visible ? list.close() : list.open(); Accessible.role: Accessible.ComboBox }
 
     MouseArea {      // covers the window while open, so a click elsewhere closes it
         id: list
@@ -51,7 +54,7 @@ Rectangle {
         Keys.onEnterPressed: choose(view.currentIndex)
         Rectangle {
             x: list.box.x; y: list.box.y; width: list.box.width; height: list.box.height
-            radius: Theme.r(11); color: Theme.t.card; border.color: Theme.t.line
+            radius: Theme.r(11); color: Theme.t.panelHi; border.color: Theme.t.line
             Shade { radius: parent.radius }
             MouseArea { anchors.fill: parent }
             Field { id: find; visible: p.model.length > 9; x: 5; y: 5; width: parent.width - 10; icon: "search"; hint: "Type to find"; onEdited: { list.filter = text; view.currentIndex = 0 } onAccepted: list.choose(view.currentIndex) }
@@ -66,9 +69,9 @@ Rectangle {
                     required property int index
                     width: view.width; height: Theme.ctl
                     radius: Theme.r(8)
-                    color: ListView.isCurrentItem ? Theme.t.hover : "transparent"
+                    color: ListView.isCurrentItem ? Theme.t.raised : "transparent"
                     T { anchors.left: parent.left; anchors.leftMargin: 9; anchors.right: tick.left; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight
-                        text: parent.modelData.text; font.pixelSize: Theme.fsSmall; color: parent.modelData.id === p.current ? Theme.t.accentText : Theme.t.text }
+                        text: parent.modelData.text; font.pixelSize: Theme.fsSmall; font.family: parent.modelData.font && !Look.isSymbolFont(parent.modelData.font) ? parent.modelData.font : Theme.t.bodyFamily; color: parent.modelData.id === p.current ? Theme.t.roseText : Theme.t.text }
                     Image { id: tick; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; width: 13; height: 13; sourceSize: Qt.size(26, 26); source: Theme.icon("check"); visible: parent.modelData.id === p.current }
                     MouseArea { anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onEntered: view.currentIndex = parent.index; onClicked: list.choose(parent.index) }
                 }

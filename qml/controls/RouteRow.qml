@@ -11,14 +11,14 @@ Rectangle {
     readonly property bool can: Optimizer.state === "active" && !route.used && (route.ready || route.slot === 0)
     implicitHeight: Math.max(names.height, nums.height) + 18
     radius: Theme.r(10)
-    color: route.used ? Theme.t.blush : Theme.alpha(Theme.t.well, 0.6)
-    border.color: route.used ? Theme.alpha(Theme.t.hot, 0.7) : Theme.t.hairline
+    color: route.used ? Theme.t.baby : Theme.alpha(Theme.t.well, 0.6)
+    border.color: route.used ? Theme.alpha(Theme.t.hot, 0.7) : Theme.t.lineSoft
     Image { id: ic; x: 11; anchors.verticalCenter: parent.verticalCenter; width: 16; height: 16; sourceSize: Qt.size(32, 32); source: Theme.icon(r.route.kind === "relay" ? "server" : r.route.kind === "line" ? "globe" : "route") }
     Column {
         id: names
         anchors.left: ic.right; anchors.leftMargin: 10; anchors.right: nums.left; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
         T { kind: "strong"; text: (r.route.name || "") + (r.route.used ? "  ·  in use" : ""); width: parent.width; elide: Text.ElideRight }
-        T { kind: "tiny"; width: parent.width; elide: Text.ElideRight; color: r.route.error ? Theme.t.alert : Theme.t.dim; text: r.route.error || r.route.detail || "" }
+        T { kind: "tiny"; width: parent.width; elide: Text.ElideRight; color: r.route.error ? Theme.t.rose : Theme.t.textDim; text: r.route.error || r.route.detail || "" }
     }
     Row {
         id: nums

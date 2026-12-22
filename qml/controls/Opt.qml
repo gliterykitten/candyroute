@@ -13,7 +13,7 @@ Item {
     width: parent ? parent.width : 400
     readonly property bool stacked: slot.childrenRect.width > width * 0.62 || width - slot.childrenRect.width < 190
     implicitHeight: (stacked ? words.implicitHeight + 8 + slot.height : Math.max(words.implicitHeight, slot.height)) + Theme.sp(14)
-    opacity: enabled ? 1 : 0.5
+    opacity: enabled ? 1 : Theme.faded
     Column {
         id: words
         y: o.stacked ? Theme.sp(6) : (o.height - height) / 2
@@ -28,5 +28,5 @@ Item {
         x: o.stacked ? 0 : o.width - width
         y: o.stacked ? words.y + words.height + 8 : (o.height - height) / 2
     }
-    Rectangle { visible: !o.last; anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.t.hairline }
+    Rectangle { visible: !o.last; anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.t.lineSoft }
 }

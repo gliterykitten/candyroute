@@ -63,7 +63,7 @@ class TestApp : public QObject {
   }
 
   void lookUndoApplyAndRestart() {
-    Look l;
+    Look l; l.init();
     QVERIFY(!l.dirty() && !l.canUndo());
     QVERIFY(l.set("radius", 20)); l.set("radius", 24); l.settle();   // one drag, one step
     QVERIFY(l.dirty());
@@ -73,12 +73,14 @@ class TestApp : public QObject {
     l.redo();
     QCOMPARE(l.draft()["radius"].toInt(), 24);
     QVERIFY(!l.set("radius", "wide") && !l.set("frame", "barbed") && !l.set("hot", "pinkish"));
-    l.set("radius", 900); QCOMPARE(l.draft()["radius"].toInt(), 28);
+    l.set("radius", 900); QCOMPARE(l.draft()["radius"].toInt(), 24);
     l.load("sakura");
     QCOMPARE(l.draft()["frame"].toString(), QString("lace"));
-    QCOMPARE(l.draft()["radius"].toInt(), 28);          // a theme keeps your layout
+    QCOMPARE(l.draft()["radius"].toInt(), 12);          // a theme is a whole look
+    l.put("radius", 20);
+    l.put("meterClip", "#80123456"); QCOMPARE(l.draft()["meterClip"].toString(), QString("#80123456"));   // see-through colours
     QVERIFY(l.apply());
-    Look again;
+    Look again; again.init();
     QCOMPARE(again.draft(), l.draft());
     QCOMPARE(again.theme(), QString("sakura"));
     again.setDark(true); QVERIFY(again.dark());
@@ -87,30 +89,78 @@ class TestApp : public QObject {
   }
 
   void savedThemesTravel() {
-    Look l;
+    Look l; l.init();
     l.restoreDefaults();
-    l.putAll({{"frame", "pearls"}, {"density", "roomy"}, {"hot", "#123456"}});
+    // a picture is copied, and goes inside the theme's file
+    QImage pic(64, 40, QImage::Format_RGB32); pic.fill(QColor("#c06080"));
+    const QString picture = home_.path() + "/pic.png"; QVERIFY(pic.save(picture));
+    QVERIFY(l.setBackgroundImage(picture)["ok"].toBool());
+    QVERIFY(!l.setBackgroundImage(home_.path() + "/none.png")["ok"].toBool());
+    l.putAll({{"frame", "pearls"}, {"density", "comfortable"}, {"hot", "#123456"}});
+    const QString kept = l.draft()["bgImage"].toString();
     const QString id = l.saveTheme("My Théme!");
     QVERIFY(!id.isEmpty() && !l.edited());
-    const QUrl file = QUrl::fromLocalFile(home_.path() + "/t.json");
-    QCOMPARE(l.exportTheme(file), QString());
-    l.restoreDefaults(); l.deleteTheme(id);
-    QCOMPARE(l.importTheme(file), QString());
-    QCOMPARE(l.draft()["density"].toString(), QString("roomy"));
-    QCOMPARE(l.draft()["hot"].toString(), QString("#123456"));
+    // change, save, rename, copy
+    l.put("radius", 3); QVERIFY(l.edited()); QVERIFY(l.saveToCurrent() && !l.edited());
+    QVERIFY(l.renameTheme(id, "Better name")); QCOMPARE(l.currentName(), QString("Better name"));
+    const QString copy = l.duplicateTheme(id); QVERIFY(!copy.isEmpty() && copy != id);
+    QVERIFY(!l.renameTheme("candy-pink", "Mine") && !l.deleteTheme("candy-pink"));
+    const QString file = home_.path() + "/t.json";
+    QVERIFY(l.exportTheme("", file)["ok"].toBool());
+    QVERIFY(l.deleteTheme(id)); QVERIFY(l.deleteTheme(copy));
+    QCOMPARE(l.theme(), QString());                        // the look stays, unsaved
+    QCOMPARE(l.draft()["radius"].toInt(), 3);
+    l.restoreDefaults(); l.apply(); l.prunePictures();
+    QVERIFY(!QFile::exists(Look::dataDir() + "/backgrounds/" + kept));
+    const auto r = l.importTheme(file); QVERIFY2(r["ok"].toBool(), qPrintable(r["message"].toString()));
+    l.load(r["id"].toString());
+    QCOMPARE(l.draft()["density"].toString(), QString("comfortable")); QCOMPARE(l.draft()["hot"].toString(), QString("#123456"));
+    QCOMPARE(l.draft()["bgImage"].toString(), kept); QVERIFY(QFile::exists(Look::dataDir() + "/backgrounds/" + kept));
     QFile bad(home_.path() + "/bad.json"); QVERIFY(bad.open(QIODevice::WriteOnly)); bad.write("{\"a\":1}"); bad.close();
-    QVERIFY(!l.importTheme(QUrl::fromLocalFile(bad.fileName())).isEmpty());
+    QVERIFY(!l.importTheme(bad.fileName())["ok"].toBool());
+    l.restoreDefaults(); l.apply();
+  }
+
+  void ownFonts() {
+    Look l; l.init();
+    const QString file = home_.path() + "/Mine.ttf";
+    QFile::copy(QFINDTESTDATA("../assets/fonts/Rubik-Bold.ttf"), file);
+    QVERIFY(l.importFont(file)["ok"].toBool()); QCOMPARE(l.importedFonts().size(), 1);
+    QVERIFY(!l.importFont(file)["ok"].toBool());          // only once
+    QFile no(home_.path() + "/no.ttf"); QVERIFY(no.open(QIODevice::WriteOnly)); no.write("not a font"); no.close();
+    QVERIFY(!l.importFont(no.fileName())["ok"].toBool());
+    { Look again; again.init(); QCOMPARE(again.importedFonts().size(), 1); }
+    QVERIFY(l.removeFont("Mine.ttf")); QCOMPARE(l.importedFonts().size(), 0);
+    l.put("bodyFamily", "No Such Font"); QCOMPARE(l.tokens()->property("bodyFamily").toString(), QString("Rubik")); QVERIFY(!l.issues().isEmpty());
+  }
+
+  // Every option, changed, applied, and still there in the next start.
+  void everyOptionStays() {
+    Look l; l.init();
+    QVariantMap want;
+    for (const QString& k : Look::keys()) {
+      const auto s = l.spec(k); const auto kind = s["kind"].toString();
+      if (kind == "c") want[k] = "#7a30d0"; else if (kind == "i") want[k] = s["min"].toInt() == s["def"].toInt() ? s["max"].toInt() : s["min"].toInt();
+      else if (kind == "b") want[k] = !s["def"].toBool(); else if (kind == "f") want[k] = "DejaVu Sans"; else if (kind == "p") want[k] = QString(40, 'a') + ".png";
+      else { for (const auto& o : s["options"].toStringList()) if (o != s["def"].toString()) want[k] = o; }
+      QVERIFY2(l.put(k, want[k]), qPrintable(k));
+    }
+    QVERIFY(l.apply());
+    Look again; again.init();
+    for (auto it = want.begin(); it != want.end(); ++it) QVERIFY2(again.draft()[it.key()].toString() == it.value().toString(), qPrintable(it.key()));
+    QCOMPARE(want.size(), Look::keys().size());
+    again.restoreDefaults(); QVERIFY(again.apply()); QCOMPARE(again.draft(), Look::defaults());
   }
 
   void everyPaletteIsReadable() {
-    Look l;
+    Look l; l.init();
     const auto check = [&](const QString& what) {
       const auto c = [&](const char* k) { return l.tokens()->property(k).value<QColor>(); };
       const auto need = [&](const char* text, const char* on, double ratio) {
         QVERIFY2(Look::contrast(c(text), c(on)) >= ratio, qPrintable(QString("%1: %2 on %3 is %4").arg(what, text, on).arg(Look::contrast(c(text), c(on)))));
       };
-      need("text", "card", 7); need("heading", "window", 7); need("dim", "card", 4.5); need("soft", "window", 4.5);
-      need("dim", "well", 4.3); need("accentText", "card", 4.5); need("accentText", "blush", 4.2); need("onPink", "pink", 4.5); need("alert", "card", 4.5);
+      need("text", "panel", 7); need("plum", "bg", 7); need("textDim", "panel", 4.5); need("textSoft", "bg", 4.5);
+      need("textDim", "well", 4.3); need("roseText", "panel", 4.5); need("roseText", "baby", 4.2); need("onAccent", "pink", 4.5); need("rose", "panel", 4.5); need("textFaint", "panel", 3); need("lilacText", "panel", 4.5); need("onStrong", "rose", 4);
     };
     for (const auto& t : l.themes()) { l.load(t.toMap()["id"].toString()); check(t.toMap()["name"].toString()); }
     for (const char* accent : {"#ff9ec4", "#ffe100", "#101010", "#ffffff", "#3050ff", "#a83a65"})
