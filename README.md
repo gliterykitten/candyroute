@@ -32,7 +32,7 @@ cmake -S . -B build -DCMAKE_INSTALL_PREFIX=/usr && cmake --build build && sudo c
 
 ### As one file, without installing
 
-Download the AppImage from [Releases](https://github.com/gliterykitten/candyroute/releases/latest), or make one with `packaging/appimage/build.sh`. Allow it to run, then open it:
+`packaging/appimage/build.sh` makes an AppImage. Published ones are under [Releases](https://github.com/gliterykitten/candyroute/releases). Allow it to run, then open it:
 
 ```bash
 chmod +x CandyRoute-1.0.0-x86_64.AppImage
