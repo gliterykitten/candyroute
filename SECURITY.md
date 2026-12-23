@@ -33,4 +33,5 @@ Nobody outside the project has reviewed it yet.
 
 - From the server to the game, traffic is as it is without CandyRoute.
 - Whoever runs a server could change its software. The signature proves who vouches for a server, not what it does.
+- An AppImage and its helper belong to you, so any program you run could change them before you enter your password. The installed package doesn't have this weakness.
 - It doesn't protect a computer that is already compromised.

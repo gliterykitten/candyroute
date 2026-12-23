@@ -3,6 +3,8 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QPointer>
 #include <QThreadPool>
@@ -279,7 +281,15 @@ void Optimizer::startHelper() {
   connect(helper_, &QProcess::finished, this, &Optimizer::helperGone);
   connect(helper_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) helperGone(); });
   QString path = QStringLiteral(CR_HELPER);
-  if (const QString local = QCoreApplication::applicationDirPath() + "/candyroute-helper"; QFileInfo::exists(local)) path = local;   // run from the build folder
+  if (const QString local = QCoreApplication::applicationDirPath() + "/candyroute-helper"; QFileInfo::exists(local)) path = local;   // run from the build folder or an AppImage
+  if (geteuid() != 0 && !Store::appImage().isEmpty()) {
+    // root can't look inside a mounted AppImage, so it gets a copy, a new one each time
+    const QString copy = Store::dataDir() + "/candyroute-helper";
+    QDir().mkpath(Store::dataDir());
+    QFile::remove(copy);
+    if (!QFile::copy(path, copy) || !QFile::setPermissions(copy, QFile::ReadOwner | QFile::ExeOwner)) problem_ = tr("The route helper couldn't be copied to %1.").arg(copy);
+    path = copy;
+  }
   if (geteuid() == 0) helper_->start(path, {}); else helper_->start("pkexec", {path});
 }
 

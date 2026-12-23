@@ -59,6 +59,7 @@ class Store : public QObject {
 
   static QString configDir();
   static QString dataDir();
+  static QString appImage();        // the AppImage file this runs from, or empty
   static bool writeJson(const QString& path, const QJsonValue& v, bool secret = false);
   static QJsonValue readJson(const QString& path);
 

@@ -96,13 +96,19 @@ void Store::resetPrefs() {
   emit prefsChanged();
 }
 
+QString Store::appImage() {
+  // programs started from another AppImage inherit its variables, so look where this one really is
+  const QString file = qEnvironmentVariable("APPIMAGE"), dir = qEnvironmentVariable("APPDIR");
+  return !file.isEmpty() && !dir.isEmpty() && QCoreApplication::applicationFilePath().startsWith(QDir(dir).canonicalPath() + "/") ? file : QString();
+}
+
 void Store::restart() {
   if (save_.isActive()) { save_.stop(); writeJson(configDir() + "/settings.json", QJsonObject::fromVariantMap(prefs_)); }
   // the new window sets its own size; this one's must not be passed on
   auto env = QProcessEnvironment::systemEnvironment();
   if (sizeAtStart_ != 100) env.remove("QT_SCALE_FACTOR");
   QProcess p;
-  p.setProgram(QCoreApplication::applicationFilePath());
+  p.setProgram(appImage().isEmpty() ? QCoreApplication::applicationFilePath() : appImage());   // an AppImage's inside goes away with it
   p.setProcessEnvironment(env);
   if (p.startDetached()) QCoreApplication::quit();
   else say(tr("CandyRoute couldn't start again by itself. Close and open it."));

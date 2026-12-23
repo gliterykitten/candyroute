@@ -30,6 +30,19 @@ On other distributions you need Qt 6.4 or newer (base, declarative, svg), OpenSS
 cmake -S . -B build -DCMAKE_INSTALL_PREFIX=/usr && cmake --build build && sudo cmake --install build
 ```
 
+### As one file, without installing
+
+`packaging/appimage/build.sh` makes an AppImage. Allow it to run, then open it:
+
+```bash
+chmod +x CandyRoute-1.0.0-x86_64.AppImage
+```
+```bash
+./CandyRoute-1.0.0-x86_64.AppImage
+```
+
+Your system still needs polkit, nftables, iproute2 and wireguard-tools to move a game to another route. The installed package is the safer choice: its helper can only be changed by an administrator.
+
 ## Use it
 
 1. Choose a game in **Games**. Steam games are found on their own; others you add by their program.

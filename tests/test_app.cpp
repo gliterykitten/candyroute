@@ -285,6 +285,17 @@ class TestApp : public QObject {
     QVERIFY(!QFile::exists(Store::configDir() + "/device.json"));
   }
 
+  // Only true inside its own AppImage, not in a program that another one started.
+  void appImage() {
+    qunsetenv("APPIMAGE"); qunsetenv("APPDIR");
+    QCOMPARE(Store::appImage(), QString());
+    qputenv("APPIMAGE", "/x/Other.AppImage"); qputenv("APPDIR", home_.path().toUtf8());
+    QCOMPARE(Store::appImage(), QString());
+    qputenv("APPIMAGE", "/x/CandyRoute.AppImage"); qputenv("APPDIR", QCoreApplication::applicationDirPath().toUtf8());
+    QCOMPARE(Store::appImage(), QString("/x/CandyRoute.AppImage"));
+    qunsetenv("APPIMAGE"); qunsetenv("APPDIR");
+  }
+
   void deviceKeys() {
     const auto a = cr::newDeviceKey(), b = cr::newDeviceKey();
     QVERIFY(cr::validKey(a.secret) && cr::validKey(a.open) && a.secret != b.secret && a.open != a.secret);

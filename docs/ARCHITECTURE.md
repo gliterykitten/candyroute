@@ -55,6 +55,8 @@ The helper refuses every connection that comes out of a tunnel and doesn't answe
 
 The helper keeps a journal in `/run`. It removes everything when it is told to quit, when the app disappears, when it is ended by a signal, and, after a crash, the next time it starts. By hand: `sudo /usr/lib/candyroute/candyroute-helper --clean`.
 
+From an AppImage, which root can't look into, the app first puts a new copy of the helper in `~/.local/share/candyroute` and starts that one. The `--clean` command above then uses that path.
+
 The helper accepts a fixed set of commands, checks every value, runs programs without a shell, and never prints a key.
 
 ## Files
