@@ -6,12 +6,14 @@
 | Helper | `src/helper` | The only part that runs as root. Sets routes up and takes them away. |
 | App | `src/app` | Games, settings, looks, and the optimizing itself. |
 | Interface | `qml` | Sidebar, pages, controls. Every look value comes from a token in `src/app/look.cpp`. |
+| Servers | `server` | `candyroute-node` runs on each routing server, `candyroute-admin` sets them up, tests them and signs their list. |
 | Benchmark | `src/cli` | `candyroute-bench`, the same measurements in a terminal. |
 
 ## Routes
 
 - **Direct**: your normal connection. Always there, always measured.
 - **Other connections**: a second cable, Wi-Fi or phone, if the computer has one.
+- **CandyRoute's servers**: from the signed list, see below.
 - **Relays**: WireGuard servers you add.
 
 All routes are probed at the same moment, with ICMP or a TCP handshake. A TCP attempt without an answer after 0.95 s counts as lost: after 1 s Linux silently sends it again, and a lost packet would look like a ping of 1000 ms.
@@ -35,6 +37,20 @@ A connection belongs to the route it was opened on. A new choice therefore appli
 
 IPv6 is not rerouted.
 
+## CandyRoute's servers
+
+1. The app downloads the signed list over HTTPS and checks its signature, date and serial number. The key and the address of the list are in `data/network.json`. While that key is empty, there are no servers.
+2. It asks every listed server for its health, accepting only the certificate that the list names, and measures the ping to each. A server that hasn't proven itself is never shown.
+3. On Optimize it takes up to five of the servers you allow, best first, and asks each to admit this device's public key. The answer is an address in that server's tunnel.
+4. The tunnels are compared like every other route, all the way to the game server. The server with the best ping to you isn't always the best on the way to the game.
+5. If the server in use falls silent for 4 seconds, open connections move to the best route left. A server that restarted is asked again and rejoins the comparison.
+
+New places need no new app: they are added to the list. `docs/SERVERS.md` has the steps.
+
+## The other end of a tunnel
+
+The helper refuses every connection that comes out of a tunnel and doesn't answer one from here. With "Through the route" under Privacy, the game's own name lookups go to Quad9 through the tunnel. Lookups that a program leaves to a system service such as systemd-resolved are that service's own, so they keep the normal way.
+
 ## Undoing it
 
 The helper keeps a journal in `/run`. It removes everything when it is told to quit, when the app disappears, when it is ended by a signal, and, after a crash, the next time it starts. By hand: `sudo /usr/lib/candyroute/candyroute-helper --clean`.
@@ -43,5 +59,5 @@ The helper accepts a fixed set of commands, checks every value, runs programs wi
 
 ## Files
 
-- `~/.config/candyroute`: settings, relays (readable only by you), look, themes
-- `~/.local/share/candyroute`: sessions, log, background picture
+- `~/.config/candyroute`: settings, look, themes, and relays and this device's key (readable only by you)
+- `~/.local/share/candyroute`: sessions, the log, the server list, your fonts and background pictures

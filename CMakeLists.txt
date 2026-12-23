@@ -13,14 +13,15 @@ option(CR_BUILD_TESTS "Build the tests" ON)
 
 include(GNUInstallDirs)
 find_package(Threads REQUIRED)
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Qml Quick)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Network Qml Quick)
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 add_compile_options(-Wall -Wextra -Wno-missing-field-initializers)
 
 # ---- the engine: measuring, deciding, reading the system. No Qt.
-add_library(cr_core STATIC src/core/prober.cpp src/core/selector.cpp src/core/stats.cpp
+add_library(cr_core STATIC src/core/keys.cpp src/core/prober.cpp src/core/selector.cpp src/core/stats.cpp
                            src/core/system.cpp src/core/trace.cpp src/core/wgconf.cpp)
 target_include_directories(cr_core PUBLIC src)
-target_link_libraries(cr_core PUBLIC Threads::Threads)
+target_link_libraries(cr_core PUBLIC Threads::Threads OpenSSL::Crypto)
 
 # ---- the root helper (started through polkit, only while optimizing)
 add_executable(candyroute-helper src/helper/main.cpp src/core/wgconf.cpp)
@@ -34,9 +35,9 @@ target_link_libraries(candyroute-bench PRIVATE cr_core)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 add_library(cr_app STATIC
-  src/app/library.cpp src/app/look.cpp src/app/optimizer.cpp src/app/painters.cpp src/app/shell.cpp src/app/store.cpp
-  src/app/library.h src/app/look.h src/app/optimizer.h src/app/painters.h src/app/shell.h src/app/store.h)
-target_link_libraries(cr_app PUBLIC cr_core Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick)
+  src/app/library.cpp src/app/look.cpp src/app/optimizer.cpp src/app/painters.cpp src/app/servers.cpp src/app/shell.cpp src/app/store.cpp
+  src/app/library.h src/app/look.h src/app/optimizer.h src/app/painters.h src/app/servers.h src/app/shell.h src/app/store.h)
+target_link_libraries(cr_app PUBLIC cr_core Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick)
 target_compile_definitions(cr_app PUBLIC CR_VERSION="${PROJECT_VERSION}"
   CR_HELPER="${CMAKE_INSTALL_FULL_LIBDIR}/candyroute/candyroute-helper")
 add_executable(candyroute src/app/main.cpp resources.qrc)

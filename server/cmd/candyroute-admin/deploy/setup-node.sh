@@ -42,12 +42,14 @@ apt-get -qq update
 apt-get -qq -y -o Dpkg::Options::=--force-confold upgrade >&2
 apt-get -qq -y install wireguard-tools nftables iproute2 iputils-ping unattended-upgrades openssh-server ca-certificates >&2
 
-say "Automatic security updates, with a restart at 04:30 when one needs it"
-cat > /etc/apt/apt.conf.d/52candyroute <<'X'
+# every server at a time of its own, so that they never restart together
+at=$(printf '%02d:%02d' $((3 + RANDOM % 3)) $((RANDOM % 60)))
+say "Automatic security updates, with a restart at $at when one needs it"
+cat > /etc/apt/apt.conf.d/52candyroute <<X
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 Unattended-Upgrade::Automatic-Reboot "true";
-Unattended-Upgrade::Automatic-Reboot-Time "04:30";
+Unattended-Upgrade::Automatic-Reboot-Time "$at";
 X
 systemctl -q enable --now unattended-upgrades
 

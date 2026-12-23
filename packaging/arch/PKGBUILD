@@ -8,7 +8,7 @@ pkgdesc="Gaming network optimizer: measures every route to your game server and 
 arch=('x86_64' 'aarch64')
 url="https://github.com/gliterykitten/candyroute"
 license=('GPL-3.0-or-later')
-depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'polkit' 'nftables' 'iproute2' 'wireguard-tools' 'hicolor-icon-theme' 'gcc-libs' 'glibc')
+depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'openssl' 'polkit' 'nftables' 'iproute2' 'wireguard-tools' 'hicolor-icon-theme' 'gcc-libs' 'glibc')
 makedepends=('cmake')
 optdepends=('iw: keep Wi-Fi awake while optimizing'
             'qt6-imageformats: WebP pictures as the background')

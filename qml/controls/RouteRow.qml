@@ -13,7 +13,7 @@ Rectangle {
     radius: Theme.r(10)
     color: route.used ? Theme.t.baby : Theme.alpha(Theme.t.well, 0.6)
     border.color: route.used ? Theme.alpha(Theme.t.hot, 0.7) : Theme.t.lineSoft
-    Image { id: ic; x: 11; anchors.verticalCenter: parent.verticalCenter; width: 16; height: 16; sourceSize: Qt.size(32, 32); source: Theme.icon(r.route.kind === "relay" ? "server" : r.route.kind === "line" ? "globe" : "route") }
+    Image { id: ic; x: 11; anchors.verticalCenter: parent.verticalCenter; width: 16; height: 16; sourceSize: Qt.size(32, 32); source: Theme.icon(r.route.kind === "relay" || r.route.kind === "server" ? "server" : r.route.kind === "line" ? "globe" : "route") }
     Column {
         id: names
         anchors.left: ic.right; anchors.leftMargin: 10; anchors.right: nums.left; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter

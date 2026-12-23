@@ -7,6 +7,7 @@
 #include "library.h"
 #include "look.h"
 #include "optimizer.h"
+#include "servers.h"
 #include "store.h"
 
 struct Shell {
@@ -16,6 +17,7 @@ struct Shell {
   Store store;
   Look look;
   Library library;
+  Servers servers;
   Optimizer optimizer;
   QQmlApplicationEngine engine;   // last, so it goes first
 };

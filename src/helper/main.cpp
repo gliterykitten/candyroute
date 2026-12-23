@@ -13,6 +13,8 @@
 //
 // Only packets from the game's cgroup are marked, so nothing else on the
 // computer changes its path. A connection keeps the route it started on.
+// Whoever runs the other end of a tunnel can answer the game and nothing else:
+// connections from there to this computer, or through it, are refused.
 //
 //   wg <slot> <private> <address> <public> <psk|-> <endpoint-ip> <port> <keepalive> <mtu|0>
 //   uplink <slot> <device> <gateway|->
@@ -20,6 +22,7 @@
 //   game <pid>...           put processes into the game's cgroup
 //   route <slot>            new connections use this route (0 = normal)
 //   move <slot>             the same, and open connections are moved too
+//   dns <address|->         the game's own name lookups go through its tunnel to this resolver
 //   wifi <device>           no Wi-Fi power saving until the end
 //   flows                   what the game talks to: "flow ip proto port packets bytes"
 //   quit
@@ -162,6 +165,7 @@ class Router {
     if (!cr::validKey(a[2]) || !cr::validIPv4(a[3]) || !cr::validKey(a[4]) || (a[5] != "-" && !cr::validKey(a[5])) || !cr::validIP(a[6])) throw Fail{"bad tunnel settings"};
     const int port = num(a[7], 1, 65535), keep = num(a[8], 0, 65535), mtu = num(a[9], 0, 9000);
     drop(s);
+    guard();
     const std::string dev = ifName(s);
     if (const Result r = run({"ip", "link", "add", dev, "type", "wireguard"}); r.code != 0) {
       // no WireGuard in the kernel: its userspace version does the same job
@@ -178,6 +182,7 @@ class Router {
       if (mtu) must({"ip", "link", "set", dev, "mtu", std::to_string(mtu)});
       must({"ip", "link", "set", dev, "up"});
       spit("/proc/sys/net/ipv4/conf/" + dev + "/rp_filter", "2");
+      if (!dns_.empty()) local(s);
       must({"ip", "-4", "route", "add", "default", "dev", dev, "table", table(s)});
       must({"ip", "-4", "rule", "add", "pref", "5170", "fwmark", mark(s), "table", table(s)});
     } catch (...) { drop(s); throw; }
@@ -248,6 +253,15 @@ class Router {
     if (!why.empty()) throw Fail{why};
   }
 
+  // Lookups that the game sends itself. Those it leaves to a system service are
+  // that service's, and take the normal way.
+  void dns(const std::string& to) {
+    if (to != "-" && !cr::validIPv4(to)) throw Fail{"bad address"};
+    dns_ = to == "-" ? "" : to;
+    if (!dns_.empty()) for (const int s : used_) if (device(ifName(s))) local(s);
+    if (nft_) rules();
+  }
+
   void wifi(const std::string& dev) {
     if (!cr::validIfName(dev) || !device(dev)) throw Fail{"no such network device"};
     const Result r = run({"iw", "dev", dev, "get", "power_save"});
@@ -283,6 +297,17 @@ class Router {
     f << line << "\n";
   }
 
+  // Lets a lookup meant for 127.0.0.53 leave through our own tunnel. The guard
+  // keeps the other end from using that.
+  static void local(int s) { spit("/proc/sys/net/ipv4/conf/" + ifName(s) + "/route_localnet", "1"); }
+
+  void guard() {
+    must({"nft", "-f", "-"},
+         "table inet candyroute { chain guard { type filter hook input priority filter - 5; policy accept; }\n chain through { type filter hook forward priority filter - 5; policy accept; }\n}\n"
+         "flush chain inet candyroute guard\nflush chain inet candyroute through\n"
+         "table inet candyroute { chain guard { iifname \"candyroute*\" ct state != { established, related } drop\n}\n chain through { iifname \"candyroute*\" drop\n}\n}\n");
+  }
+
   void prepare() {
     if (nft_) return;
     if (cgroupRoot_.empty()) throw Fail{"this system has no cgroup v2"};
@@ -294,6 +319,7 @@ class Router {
          "table inet candyroute {\n"
          " set seen { type ipv4_addr . inet_proto . inet_service; flags dynamic,timeout; timeout 30s; size 4096; counter; }\n"
          " chain game { }\n"
+         " chain dns { type nat hook output priority -100; policy accept; }\n"
          " chain out { type route hook output priority mangle; policy accept; socket cgroupv2 level 1 \"" + path + "\" jump game; }\n"
          " chain nat { type nat hook postrouting priority srcnat; policy accept; ct mark " + mark(1) + "-" + mark(kSlots) + " masquerade; }\n"
          "}\n");
@@ -302,10 +328,15 @@ class Router {
   }
 
   void rules() {
+    const std::string marks = mark(1) + "-" + mark(kSlots);
+    const bool ask = !dns_.empty() && slot_ && device(ifName(slot_));
     must({"nft", "-f", "-"},
-         "flush chain inet candyroute game\n"
+         "flush chain inet candyroute game\nflush chain inet candyroute dns\n" +
+         std::string(dns_.empty() ? "" : "table inet candyroute { chain dns { ct mark " + marks + " meta l4proto { tcp, udp } th dport 53 dnat ip to " + dns_ + "\n}\n}\n") +
          "table inet candyroute { chain game {\n"
-         " meta nfproto != ipv4 return\n"
+         " meta nfproto != ipv4 return\n" +
+         std::string(ask ? " meta l4proto { tcp, udp } th dport 53 ct state new ct mark 0 ct mark set " + mark(slot_) + "\n" : "") +
+         std::string(dns_.empty() ? "" : " meta l4proto { tcp, udp } th dport 53 ct mark " + marks + " meta mark set ct mark return\n") +
          " ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } return\n"
          " meta l4proto { tcp, udp } update @seen { ip daddr . meta l4proto . th dport }\n"
          " ct state new ct mark 0 ct mark set " + mark(slot_) + "\n"
@@ -342,6 +373,7 @@ class Router {
   std::string cgroupRoot_;
   int uid_ = -1;
   int slot_ = 0;
+  std::string dns_;
   bool nft_ = false, first_ = true;
   std::set<int> used_;
   std::map<std::string, std::string> homes_;   // pid -> the cgroup it came from
@@ -363,6 +395,7 @@ bool handle(Router& r, const std::string& line) {
     else if (c == "drop") { Router::need(a, 2); r.drop(Router::slot(a[1])); }
     else if (c == "game") r.game(a);
     else if (c == "route" || c == "move") { Router::need(a, 2); r.route(Router::num(a[1], 0, kSlots), c == "move"); }
+    else if (c == "dns") { Router::need(a, 2); r.dns(a[1]); }
     else if (c == "wifi") { Router::need(a, 2); r.wifi(a[1]); }
     else if (c == "flows") r.flows();
     else throw Fail{"unknown command"};

@@ -9,6 +9,7 @@
   <file>assets/icons/candyroute.svg</file>
   <file>assets/icons/lines.txt</file>
   <file>data/games.json</file>
+  <file>data/network.json</file>
   <file>data/regions.json</file>
   <file>qml/Backdrop.qml</file>
   <file>qml/Main.qml</file>
@@ -52,8 +53,10 @@
   <file>qml/pages/Log.qml</file>
   <file>qml/pages/Optimization.qml</file>
   <file>qml/pages/Presets.qml</file>
+  <file>qml/pages/Privacy.qml</file>
   <file>qml/pages/Profile.qml</file>
   <file>qml/pages/Routes.qml</file>
+  <file>qml/pages/Servers.qml</file>
   <file>qml/pages/Settings.qml</file>
   <file>qml/pages/Sliders.qml</file>
   <file>qml/pages/Statistics.qml</file>

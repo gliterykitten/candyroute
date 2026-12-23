@@ -22,6 +22,7 @@ Window {
             { id: "profile", text: "Game profile", icon: "profile", sub: "Settings for one game" } ] },
         { title: "Network", items: [
             { id: "optimization", text: "Optimization", icon: "bolt", sub: "How CandyRoute decides" },
+            { id: "servers", text: "Servers", icon: "server", sub: "Where CandyRoute can take your game" },
             { id: "routes", text: "Routes", icon: "route", sub: "Every way to the game server" },
             { id: "statistics", text: "Statistics", icon: "chart", sub: "Live numbers and past sessions" },
             { id: "diagnostics", text: "Diagnostics", icon: "pulse", sub: "Find where a problem is" },
@@ -38,6 +39,7 @@ Window {
             { id: "presets", text: "Presets", icon: "candy", sub: "Ready-made shape, spacing and type" },
             { id: "sliders", text: "Sliders", icon: "sliders", sub: "How sliders look and feel" } ] },
         { title: "CandyRoute", items: [
+            { id: "privacy", text: "Privacy", icon: "shield", sub: "What goes where, and what is kept" },
             { id: "settings", text: "Settings", icon: "gear", sub: "Startup and behaviour" },
             { id: "about", text: "About", icon: "info", sub: "What CandyRoute can and can't do" } ] } ]
     function item(id) { for (const g of groups) for (const i of g.items) if (i.id === id) return i; return null }
@@ -95,6 +97,8 @@ Window {
             anchors.top: brand.bottom; anchors.topMargin: 12; anchors.bottom: parent.bottom; anchors.bottomMargin: 8
             width: side.width - 1
             contentHeight: tree.implicitHeight
+            Rectangle { parent: nav; visible: nav.contentHeight > nav.height + 1; anchors.right: parent.right; anchors.rightMargin: 2; width: 3; radius: 1.5; color: Theme.alpha(Theme.t.hot, 0.45)
+                        y: nav.visibleArea.yPosition * nav.height; height: nav.visibleArea.heightRatio * nav.height }
             clip: true; boundsBehavior: Flickable.StopAtBounds
             Column {
                 id: tree

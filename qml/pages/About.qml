@@ -21,7 +21,7 @@ Page {
     Card {
         width: parent.width; title: "What it can't do"; icon: "info"
         P { text: "Distance sets a lower limit: no program can make a server in another continent feel close. A route can only help when your provider's own path is longer or less steady than it needs to be." }
-        P { text: "CandyRoute has no servers of its own. The other routes are relays you add, or a second internet connection. If direct is the best, it says so and changes nothing." }
+        P { text: "The other routes are CandyRoute's own servers where they exist, relays you add, or a second internet connection. The Servers page shows which exist today. If direct is the best, CandyRoute says so and changes nothing." }
         P { text: "Games over IPv6 keep their normal route. Some games don't allow VPNs or relays; check the rules of yours." }
     }
 }

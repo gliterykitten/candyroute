@@ -10,6 +10,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <openssl/evp.h>
 #include <QQmlPropertyMap>
 
 #include "app/library.h"
@@ -29,6 +30,7 @@ class TestApp : public QObject {
  private slots:
   void initTestCase() {
     qputenv("HOME", home_.path().toUtf8());
+    qputenv("CANDYROUTE_NETWORK", "/nonexistent");      // the tests never reach for the real servers
     qputenv("XDG_CONFIG_HOME", (home_.path() + "/config").toUtf8());
     qputenv("XDG_DATA_HOME", (home_.path() + "/data").toUtf8());
   }
@@ -222,7 +224,7 @@ class TestApp : public QObject {
     for (const auto& r : s.relays()) s.removeRelay(r.toMap()["id"].toString());
     s.setPref("compareSec", 5); s.setPref("useLines", false); s.setPref("wifiPower", false);
     l.setProfile("cs2", "server", "127.0.0.1"); l.setProfile("cs2", "method", "tcp"); l.setProfile("cs2", "port", 9);
-    Optimizer o(&s, &l);
+    Servers v(&s); Optimizer o(&s, &l, &v);
     QCOMPARE(o.sideBySide(), QVariantMap());
     o.start("cs2");
     QTRY_COMPARE_WITH_TIMEOUT(o.state(), QString("active"), 12000);
@@ -236,10 +238,85 @@ class TestApp : public QObject {
     QVERIFY(s.sessions().isEmpty());     // a few seconds are not a result
   }
 
+  // What isn't signed with the right key, or isn't current, is nobody's list.
+  void serverListsAreChecked() {
+    EVP_PKEY* k = EVP_PKEY_Q_keygen(nullptr, nullptr, "ED25519");
+    unsigned char raw[32]; size_t n = 32;
+    QCOMPARE(EVP_PKEY_get_raw_public_key(k, raw, &n), 1);
+    const QByteArray key = QByteArray(reinterpret_cast<char*>(raw), 32).toBase64();
+    const auto sign = [k](const QByteArray& payload, const QByteArray& context = "candyroute-servers-v1\n") {
+      const QByteArray m = context + payload;
+      unsigned char sig[64]; size_t len = 64;
+      EVP_MD_CTX* c = EVP_MD_CTX_new();
+      EVP_DigestSignInit(c, nullptr, nullptr, nullptr, k);
+      EVP_DigestSign(c, sig, &len, reinterpret_cast<const unsigned char*>(m.data()), size_t(m.size()));
+      EVP_MD_CTX_free(c);
+      return QJsonDocument(QJsonObject{{"payload", QString(payload.toBase64())}, {"sig", QString(QByteArray(reinterpret_cast<char*>(sig), 64).toBase64())}}).toJson();
+    };
+    const auto now = QDateTime::currentDateTimeUtc();
+    const auto list = [&](int v, int serial, int days) { return QJsonDocument(QJsonObject{{"v", v}, {"serial", serial}, {"expires", now.addDays(days).toString(Qt::ISODate)}, {"servers", QJsonArray()}}).toJson(QJsonDocument::Compact); };
+    QJsonObject out;
+    QCOMPARE(Servers::openList(sign(list(1, 5, 1)), key, 5, now, &out), QString());
+    QCOMPARE(out["serial"].toInt(), 5);
+    QVERIFY(Servers::openList(sign(list(1, 5, 1)), key, 6, now, &out).contains("older"));
+    QVERIFY(Servers::openList(sign(list(1, 5, -1)), key, 0, now, &out).contains("expired"));
+    QVERIFY(!Servers::openList(sign(list(2, 5, 1)), key, 0, now, &out).isEmpty());
+    QVERIFY(!Servers::openList(sign(list(1, 5, 1), "candyroute-pass-v1\n"), key, 0, now, &out).isEmpty());   // signed for something else
+    QVERIFY(!Servers::openList(sign(list(1, 5, 1)), QByteArray(32, 'x').toBase64(), 0, now, &out).isEmpty());
+    QVERIFY(!Servers::openList(sign(list(1, 5, 1)), "", 0, now, &out).isEmpty());
+    QByteArray changed = sign(list(1, 5, 1));
+    const auto at = changed.indexOf("payload") + 30;
+    changed[at] = changed[at] == 'A' ? 'B' : 'A';
+    QVERIFY(!Servers::openList(changed, key, 0, now, &out).isEmpty());
+    for (const QByteArray& junk : {QByteArray(), QByteArray("[]"), QByteArray("{}"), QByteArray("<html>"), QByteArray("{\"payload\":\"====\",\"sig\":\"\"}")}) QVERIFY(!Servers::openList(junk, key, 0, now, &out).isEmpty());
+    EVP_PKEY_free(k);
+  }
+
+  // Without a signing key in the app there are no servers, and none are made up.
+  void noNetworkNoServers() {
+    Store s; Servers v(&s);
+    QCOMPARE(v.state(), QString("none"));
+    QVERIFY(v.list().isEmpty() && v.best().isEmpty() && v.deviceKey().isEmpty() && s.contacts().isEmpty());
+    bool asked = false;
+    v.prepare([&](const QStringList& ids) { asked = ids.isEmpty(); });
+    QVERIFY(asked);
+    v.refresh(); v.watch(true); v.watch(false); v.newDevice();
+    QCOMPARE(v.state(), QString("none"));
+    QVERIFY(!QFile::exists(Store::configDir() + "/device.json"));
+  }
+
+  void deviceKeys() {
+    const auto a = cr::newDeviceKey(), b = cr::newDeviceKey();
+    QVERIFY(cr::validKey(a.secret) && cr::validKey(a.open) && a.secret != b.secret && a.open != a.secret);
+    QCOMPARE(cr::openKeyOf(a.secret), a.open);
+    QVERIFY(cr::openKeyOf("nonsense").empty() && cr::openKeyOf("").empty());
+    // what "wg pubkey" says
+    const auto hex = [](const char* h) { return QByteArray::fromHex(h).toBase64().toStdString(); };
+    QCOMPARE(cr::openKeyOf(hex("77076d0a7318a57d3c16c17251b26645df4c2f92ebc0992ac177fba51db92c2a")), hex("f8a9535a2d2ff605e8e144d54f4ef5c62313a2055dbb21fddd3fd9c299eb015d"));
+  }
+
+  void privacyChoices() {
+    Store s;
+    const int had = int(s.sessions().size());
+    s.setPref("history", false); s.addSession({{"game", "x"}});
+    QCOMPARE(int(s.sessions().size()), had);
+    s.setPref("history", true);
+    s.setPref("servers", "country:DE; rm"); QCOMPARE(s.prefs()["servers"].toString(), QString("auto"));
+    s.setPref("servers", "country:DE"); QCOMPARE(s.prefs()["servers"].toString(), QString("country:DE"));
+    s.setPref("gameDns", "elsewhere"); QCOMPARE(s.prefs()["gameDns"].toString(), QString("system"));
+    s.contacted("a.example", "why"); s.contacted("a.example", "why"); s.contacted("a.example", "else");
+    QCOMPARE(s.contacts().size(), 2); QCOMPARE(s.contacts()[0].toMap()["times"].toInt(), 2);
+    s.setPref("servers", "auto");
+    // deleting the log deletes the files too
+    const QString log = Store::dataDir() + "/candyroute.log";
+    s.note("something"); QVERIFY(QFile::exists(log)); QVERIFY(QFile::copy(log, log + ".1") || QFile::exists(log + ".1"));
+    s.clearLog(); QVERIFY(!QFile::exists(log) && !QFile::exists(log + ".1") && s.log().isEmpty());
+  }
+
   void nothingAnswers() {
     Store s; Library l;
     l.setProfile("cs2", "server", "no-such-host.invalid");
-    Optimizer o(&s, &l);
+    Servers v(&s); Optimizer o(&s, &l, &v);
     o.start("cs2");
     QTRY_COMPARE_WITH_TIMEOUT(o.state(), QString("idle"), 15000);
     QVERIFY(!o.problem().isEmpty());

@@ -18,6 +18,7 @@ class Store : public QObject {
   Q_PROPERTY(QVariantList relays READ relays NOTIFY relaysChanged)
   Q_PROPERTY(QVariantList sessions READ sessions NOTIFY sessionsChanged)
   Q_PROPERTY(QStringList log READ log NOTIFY logChanged)
+  Q_PROPERTY(QVariantList contacts READ contacts NOTIFY contactsChanged)   // who CandyRoute talked to since it opened
   Q_PROPERTY(QString version READ version CONSTANT)
   Q_PROPERTY(int sizeAtStart READ sizeAtStart CONSTANT)                 // the interface size this window was opened with
 
@@ -42,11 +43,14 @@ class Store : public QObject {
   QVariantList sessions() const { return sessions_; }                   // newest first
   void addSession(const QVariantMap& s);
   Q_INVOKABLE void clearSessions();
+  Q_INVOKABLE void clearLog();
   Q_INVOKABLE QString exportSessions(const QUrl& file) const;           // CSV
 
   QStringList log() const { return log_; }                              // newest first
   Q_INVOKABLE void say(const QString& text);                            // log + toast
   void note(const QString& text);                                       // log only
+  QVariantList contacts() const { return contacts_; }                   // {host, why, times}
+  void contacted(const QString& host, const QString& why);
   Q_INVOKABLE void copy(const QString& text) const;
   Q_INVOKABLE QString readText(const QString& resource) const;
   Q_INVOKABLE static QString path(const QUrl& file) { return file.toLocalFile(); }
@@ -63,6 +67,7 @@ class Store : public QObject {
   void relaysChanged();
   void sessionsChanged();
   void logChanged();
+  void contactsChanged();
   void toast(const QString& text);
 
  private:
@@ -72,5 +77,6 @@ class Store : public QObject {
   QJsonArray relays_;
   QVariantList sessions_;
   QStringList log_;
+  QVariantList contacts_;
   QTimer save_;
 };

@@ -12,6 +12,7 @@
 #include <memory>
 #include <set>
 
+#include "servers.h"
 #include "core/prober.h"
 #include "core/selector.h"
 #include "core/stats.h"
@@ -38,7 +39,7 @@ class Optimizer : public QObject {
   Q_PROPERTY(QVariantMap hops READ hops NOTIFY traced)           // {route, target, list, error}
 
  public:
-  Optimizer(Store* store, Library* library, QObject* parent = nullptr);
+  Optimizer(Store* store, Library* library, Servers* servers, QObject* parent = nullptr);
   ~Optimizer() override;
 
   QString state() const { return state_; }
@@ -74,12 +75,15 @@ class Optimizer : public QObject {
   void finished();
 
  private:
-  struct Route { int slot = 0; QString name, kind, detail, device, setup, error; bool ready = false; cr::Window window{90}; std::vector<double> series; };
+  struct Route { int slot = 0; QString name, kind, detail, device, setup, error, server; double asked = 0; bool ready = false; cr::Window window{90}; std::vector<double> series; };
   struct Target { std::string ip; QString text, kind; cr::Method method = cr::Method::Tcp; int port = 443; };
 
   void begin(const QString& game, bool compareOnly);
   void findTarget();
   void prepareRoutes();
+  void setUp(const QStringList& servers);
+  QString tunnel(int slot, const Servers::Server& s, const Servers::Session& a) const;
+  void askAgain();
   void startHelper();
   void helperLine(const QString& line);
   void helperGone();
@@ -98,9 +102,12 @@ class Optimizer : public QObject {
   void saveSession();
   Route* route(int slot);
   std::vector<cr::RouteView> views(double age) const;
+  std::vector<cr::RouteView> onlyServers(const std::vector<cr::RouteView>& all) const;
+  std::vector<cr::RouteView> withCurrent(const std::vector<cr::RouteView>& all) const;
 
   Store* store_;
   Library* library_;
+  Servers* servers_;
   QString state_ = "idle", status_, problem_, game_;
   bool compareOnly_ = false, gameSeen_ = false, pinned_ = false, helperReady_ = false, restarted_ = false;
   int slot_ = 0, switches_ = 0, waiting_ = 0, run_ = 0, epoch_ = 0;
@@ -115,7 +122,7 @@ class Optimizer : public QObject {
   int ticks_ = 0;
   double phaseStart_ = 0, goneSince_ = -1;
   QString startedAt_;
-  double startedMono_ = 0;
+  double startedMono_ = 0, switchedAt_ = 0;
   std::set<int> adopted_;
   std::map<QString, qint64> flowPackets_, flowRate_;
   std::set<std::string> checked_;

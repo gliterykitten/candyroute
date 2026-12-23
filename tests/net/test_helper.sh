@@ -48,6 +48,48 @@ echo "== failover"
 check "move back also moves open matches" '[ "$(say move 0)" = "ok move 0" ] && last | grep -q "192.0.2.2="'
 check "and to the relay again"           '[ "$(say move 1)" = "ok move 1" ] && last | grep -q "10.9.0.1="'
 check "losing the tunnel falls back"     'say drop 1 >/dev/null; echo new >&5; last | grep -q "192.0.2.2="'
+echo "== whoever runs the other end"
+say $WG >/dev/null; say route 1 >/dev/null; in_ns cr-pc ping -c 1 -W 2 -I candyroute1 10.77.0.1 >/dev/null
+# replies would find no way back in any case, so what counts is whether a packet arrives
+hears() { exec_ns "$1" python3 -I -u -c '
+import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("0.0.0.0", 7777))
+while True: print(s.recv(99).decode())' > "$WORLD/heard-$1" 3>&- 5>&- & echo $! >> "$WORLD/pids"; }
+hears cr-pc; hears cr-isp; sleep 0.5
+arrives() { local m=$RANDOM$RANDOM; in_ns "$1" bash -c "for i in 1 2 3; do echo -n $m > /dev/udp/$3/7777; sleep 0.1; done"; sleep 0.2; grep -q $m "$WORLD/heard-$2"; }
+ip -n cr-relay route add 192.0.2.1/32 dev crrelay
+in_ns cr-relay wg set crrelay peer "$(echo "$PC_KEY" | wg pubkey)" allowed-ips 10.77.0.2/32,192.0.2.1/32
+check "a program here listens"           'arrives cr-isp cr-pc 192.0.2.2'
+check "a relay can't send to it"         '! arrives cr-relay cr-pc 10.77.0.2'
+check "nor into the network behind"      '! arrives cr-relay cr-isp 192.0.2.1'
+in_ns cr-pc nft flush chain inet candyroute through; in_ns cr-pc nft flush chain inet candyroute guard
+check "(without the guard it could)"     'arrives cr-relay cr-pc 10.77.0.2 && arrives cr-relay cr-isp 192.0.2.1'
+ip -n cr-relay route del 192.0.2.1/32
+echo "== name lookups"
+answer() { exec_ns "$1" python3 -I -c '
+import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind((sys.argv[1], 53))
+while True:
+    _, who = s.recvfrom(512); s.sendto((sys.argv[2] or who[0]).encode(), who)' "$2" "$3" 3>&- 5>&- & echo $! >> "$WORLD/pids"; }
+answer cr-game 203.0.113.10 ""; answer cr-pc 127.0.0.53 local; answer cr-isp 192.0.2.1 router
+ASK='
+import socket, sys
+for line in sys.stdin:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(1)
+    for i in range(4):
+        s.sendto(b"q", (line.strip(), 53))
+        try: print(s.recv(99).decode(), flush=True); break
+        except OSError: pass
+    else: print("silence", flush=True)'
+mkfifo "$WORLD/qin"; exec_ns cr-pc python3 -I -c "$ASK" < "$WORLD/qin" > "$WORLD/q" 2>&1 3>&- 5>&- & Q=$!; echo $Q >> "$WORLD/pids"; exec 6> "$WORLD/qin"; sleep 0.5
+look() { local n=$(wc -l < "$WORLD/q"); echo "$1" >&6; for _ in $(seq 50); do [ "$(wc -l < "$WORLD/q")" -gt "$n" ] && break; sleep 0.1; done; tail -n 1 "$WORLD/q"; }
+say game $Q >/dev/null
+check "the normal DNS, unless asked for"  '[ "$(look 127.0.0.53)" = local ]'
+check "a wrong address is refused"        'say dns "9.9.9.9;x" | grep -q "^err dns"'
+check "lookups through the route"         '[ "$(say dns 203.0.113.10)" = "ok dns 203.0.113.10" ] && [ "$(look 127.0.0.53)" = 10.9.0.1 ] && [ "$(look 192.0.2.1)" = 10.9.0.1 ]'
+check "other programs keep their DNS"     '[ "$(echo 127.0.0.53 | in_ns cr-pc python3 -I -c "$ASK")" = local ]'
+check "on the normal route, normal DNS"   'say route 0 >/dev/null; [ "$(look 127.0.0.53)" = local ]'
+exec 6>&-; say dns - >/dev/null; say drop 1 >/dev/null
 echo "== refusals"
 check "bad key refused"                  'say wg 2 nope 10.0.0.1 x - 1.1.1.1 1 1 0 | grep -q "^err wg 2 bad tunnel"'
 check "unknown route refused"            'say route 7 | grep -q "^err route"'

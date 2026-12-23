@@ -6,6 +6,7 @@ Rectangle {
     id: f
     property alias text: input.text
     property alias input: input
+    property alias most: input.maximumLength
     property string hint: ""
     property string icon: ""
     signal accepted()

@@ -76,12 +76,13 @@ class Patterns : public QQuickImageProvider {
   }
 };
 
-Shell::Shell() : optimizer(&store, &library) {
+Shell::Shell() : servers(&store), optimizer(&store, &library, &servers) {
   for (const char* w : {"Light", "Regular", "Medium", "SemiBold", "Bold", "ExtraBold"}) QFontDatabase::addApplicationFont(QString(":/assets/fonts/Rubik-%1.ttf").arg(w));
   look.init();
   qmlRegisterSingletonInstance("CandyRoute", 1, 0, "Store", &store);
   qmlRegisterSingletonInstance("CandyRoute", 1, 0, "Look", &look);
   qmlRegisterSingletonInstance("CandyRoute", 1, 0, "Library", &library);
+  qmlRegisterSingletonInstance("CandyRoute", 1, 0, "Servers", &servers);
   qmlRegisterSingletonInstance("CandyRoute", 1, 0, "Optimizer", &optimizer);
   qmlRegisterType<FrameItem>("CandyRoute", 1, 0, "FrameItem");
   qmlRegisterType<ChartItem>("CandyRoute", 1, 0, "ChartItem");

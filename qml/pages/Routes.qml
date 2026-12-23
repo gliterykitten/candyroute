@@ -15,7 +15,7 @@ Page {
 
     Card {
         width: parent.width; title: "Side by side"; icon: "route"; main: true
-        subtitle: Optimizer.routes.length ? (Optimizer.target.text ? "Measured to the " + Optimizer.target.text : "") : "Compare measures every route without changing anything."
+        subtitle: Optimizer.routes.length ? (Optimizer.target.text ? "Measured to " + (Optimizer.target.kind === "custom" ? "" : "the ") + Optimizer.target.text : "") : "Compare measures every route without changing anything."
         extra: Btn { text: page.idle ? "Compare now" : "Stop"; icon: page.idle ? "chart" : "stop"; primary: page.idle; enabled: Optimizer.state !== "stopping"; onClicked: page.idle ? Optimizer.compare() : Optimizer.stop() }
         T { visible: text.length > 0; width: parent.width; wrapMode: Text.WordWrap; text: Optimizer.status; color: Theme.t.textSoft }
         Rectangle { visible: Optimizer.state === "measuring"; width: parent.width; height: 6; radius: 3; color: Theme.t.trackBg; Rectangle { width: parent.width * Optimizer.progress; height: 6; radius: 3; color: Theme.t.hot } }

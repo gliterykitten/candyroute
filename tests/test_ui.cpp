@@ -2,7 +2,7 @@
 // Drives the real window. Every page and every customization option is shown,
 // and each picture is checked: no QML warnings, no text outside the window,
 // no text on top of other text, and a visible change for every option.
-//   test_ui pages|sizes|looks|clicks|network [folder for pictures]
+//   test_ui pages|sizes|looks|clicks|network|servers [folder for pictures]
 #include <QDir>
 #include <QFile>
 #include <QImage>
@@ -37,8 +37,8 @@ static void onMessage(QtMsgType type, const QMessageLogContext&, const QString& 
   fail("message: " + text);
 }
 
-static const QStringList kPages = {"dashboard", "games", "profile", "optimization", "routes", "statistics", "diagnostics", "log",
-                                   "typography", "colors", "themes", "backgrounds", "frames", "appearance", "layout", "effects", "presets", "sliders", "settings", "about"};
+static const QStringList kPages = {"dashboard", "games", "profile", "optimization", "servers", "routes", "statistics", "diagnostics", "log",
+                                   "typography", "colors", "themes", "backgrounds", "frames", "appearance", "layout", "effects", "presets", "sliders", "privacy", "settings", "about"};
 
 struct Text { QRectF seen, full; QString text; QQuickItem* item; };
 
@@ -104,7 +104,9 @@ struct Ui {
   bool click(const QString& name, double at = 0.5, QQuickItem* inside = nullptr) {
     auto* item = find(inside ? inside : win->contentItem(), name);
     if (!item) { fail("no control called " + name); return false; }
-    if (auto* p = page(); p && p->property("contentY").isValid() && p->isAncestorOf(item)) {
+    QQuickItem* p = item->parentItem();      // whatever scrolls around it: the page, or the sidebar
+    while (p && !p->property("contentY").isValid()) p = p->parentItem();
+    if (p) {
       const double y = item->mapToItem(p, QPointF(0, item->height() / 2)).y() + p->property("contentY").toDouble();
       p->setProperty("contentY", qBound(0.0, y - p->height() / 2, qMax(0.0, p->property("contentHeight").toDouble() - p->height())));
       settle(20);
@@ -243,8 +245,8 @@ static void clicks(Ui& ui) {
   Store& s = ui.shell.store;
   Look& l = ui.shell.look;
   where = "clicks";
-  const QHash<QString, QString> names = {{"dashboard", "Dashboard"}, {"games", "Games"}, {"profile", "Game profile"}, {"optimization", "Optimization"}, {"routes", "Routes"}, {"statistics", "Statistics"},
-      {"diagnostics", "Diagnostics"}, {"log", "Log"}, {"typography", "Typography"}, {"colors", "Colors"}, {"themes", "Themes"}, {"backgrounds", "Backgrounds"}, {"frames", "Frames"}, {"appearance", "UI Appearance"}, {"layout", "Layout"}, {"effects", "Effects"}, {"presets", "Presets"}, {"sliders", "Sliders"}, {"settings", "Settings"}, {"about", "About"}};
+  const QHash<QString, QString> names = {{"dashboard", "Dashboard"}, {"games", "Games"}, {"profile", "Game profile"}, {"optimization", "Optimization"}, {"servers", "Servers"}, {"routes", "Routes"}, {"statistics", "Statistics"},
+      {"diagnostics", "Diagnostics"}, {"log", "Log"}, {"typography", "Typography"}, {"colors", "Colors"}, {"themes", "Themes"}, {"backgrounds", "Backgrounds"}, {"frames", "Frames"}, {"appearance", "UI Appearance"}, {"layout", "Layout"}, {"effects", "Effects"}, {"presets", "Presets"}, {"sliders", "Sliders"}, {"privacy", "Privacy"}, {"settings", "Settings"}, {"about", "About"}};
   for (const auto& p : kPages) { ui.click(names[p]); expect(ui.win->property("page") == p, "the sidebar didn't open " + p); }
 
   ui.go("games");
@@ -257,6 +259,13 @@ static void clicks(Ui& ui) {
   ui.click("Always direct"); expect(ui.shell.library.profile("rocket-league")["route"] == "direct", "the profile didn't change");
   ui.click("Reset this profile"); expect(ui.shell.library.profile("rocket-league")["route"] == "auto", "the profile wasn't reset");
 
+  // without a server there is an honest page and the way to relays
+  ui.go("servers"); ui.look("clicks servers"); ui.click("Relays"); expect(ui.win->property("page") == "routes", "Relays doesn't open");
+  ui.go("privacy");
+  for (const auto& [name, key] : QList<QPair<QString, QString>>{{"Keep a history of sessions", "history"}, {"Look for servers when CandyRoute opens", "serverCheck"}}) {
+    const auto was = s.prefs()[key]; ui.click(name); expect(s.prefs()[key] != was, name + " doesn't switch"); ui.click(name); expect(s.prefs()[key] == was, name + " doesn't switch back");
+  }
+  ui.click("Through the route"); expect(s.prefs()["gameDns"] == "route", "the lookups didn't change"); ui.look("clicks privacy"); ui.inspect(); ui.click("Normal DNS"); expect(s.prefs()["gameDns"] == "system", "the lookups didn't change back");
   ui.go("optimization");
   for (const auto& [name, key] : QList<QPair<QString, QString>>{{"Compare every internet connection", "useLines"}, {"Keep Wi-Fi awake while optimizing", "wifiPower"}, {"Start when a game starts", "autoStart"}, {"Stop when the game closes", "stopOnExit"}, {"Switch while playing", "autoSwitch"}}) {
     const bool was = s.prefs()[key].toBool();
@@ -442,11 +451,119 @@ static void network(Ui& ui) {
   QFile f(csv.toLocalFile()); expect(f.open(QIODevice::ReadOnly) && f.readAll().contains("Test Arena"), "the report is empty");
 }
 
+// CandyRoute's servers, inside tests/net/test_servers.sh: two real ones and an impostor.
+static void servers(Ui& ui) {
+  where = "servers";
+  Store& s = ui.shell.store; Library& lib = ui.shell.library; Optimizer& o = ui.shell.optimizer; Servers& v = ui.shell.servers;
+  const QString world = qEnvironmentVariable("WORLD"), here = qEnvironmentVariable("HERE");
+  const auto outside = [&](const QString& c) {
+    QFile::remove(world + "/done");
+    { QFile f(world + "/do"); if (f.open(QIODevice::WriteOnly)) f.write((c + "\n").toUtf8()); }
+    expect(QTest::qWaitFor([&] { return QFile::exists(world + "/done"); }, 8000), "nothing happened outside: " + c);
+    QFile f(world + "/done"); return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).trimmed() : QString();
+  };
+  const auto until = [&](const QString& what, int ms, const std::function<bool()>& f) { const bool ok = QTest::qWaitFor(f, ms); printf("  %s  %s\n", ok ? "ok  " : "FAIL", qPrintable(what)); fflush(stdout); if (!ok) fail(what + " (" + o.state() + ", " + o.status() + ", " + o.problem() + ", " + v.problem() + ")"); return ok; };
+  const auto row = [&](const QString& id) { for (const auto& x : v.list()) if (x.toMap()["id"] == id) return x.toMap(); return QVariantMap(); };
+  const auto on = [&] { for (const auto& x : o.routes()) if (x.toMap()["used"].toBool()) return x.toMap()["server"].toString(); return QString(); };
+
+  s.removeRelay(s.relays()[0].toMap()["id"].toString());
+  for (const auto& [k, x] : QVariantMap{{"compareSec", 5}, {"holdSec", 5}, {"cooldownSec", 10}, {"minGainMs", 5}, {"minGainPct", 10}, {"useLines", false}, {"wifiPower", false}, {"stopOnExit", true}, {"probeRate", 4}}.asKeyValueRange()) s.setPref(k, x);
+  ui.go("servers");
+  if (!until("the signed list and its servers are found", 9000, [&] { return row("n1")["state"] == "online" && row("n2")["state"] == "online" && v.hidden() == 1; })) return;
+  expect(s.log().join(' ').contains("Warsaw (n3): It couldn't prove"), "the impostor wasn't recognised");
+  expect(v.list().size() == 2 && v.countries().size() == 2, "a region without a proven server is shown");
+  until("their distance is measured", 5000, [&] { return row("n1")["ping"].toDouble() > 0 && row("n2")["ping"].toDouble() > row("n1")["ping"].toDouble() + 4; });
+  expect(v.best() == "n1", "n1 should be recommended, not " + v.best());
+  ui.settle(200); ui.look("servers no pass"); ui.inspect();
+  for (const QSize z : {QSize(860, 580), QSize(1700, 1000)}) { ui.win->resize(z); ui.settle(150); ui.look(QString("servers %1").arg(z.width())); ui.inspect(); }
+  ui.win->resize(1240, 800); ui.settle(100);
+
+  // lists that must not be believed
+  const auto swap = [&](const QString& how, const QString& says) {
+    outside(how); v.refresh();
+    until("refused: " + says, 6000, [&] { return v.problem().contains(says); });
+    expect(v.list().size() == 2, "a refused list changed the servers");
+  };
+  const QString sign = "\"$KIT\" list \"$WORLD\" %1 %2 < \"$WORLD/servers.jsonl\" > \"$WORLD/web/servers.json\"";
+  outside("cp \"$WORLD/web/servers.json\" \"$WORLD/good.json\"");
+  swap(sign.arg("99").arg("30"), "older");
+  swap(sign.arg("101").arg("-1"), "expired");
+  swap("sed '/payload/s/A/B/' \"$WORLD/good.json\" > \"$WORLD/web/servers.json\"", "isn't signed");
+  swap("mkdir -p \"$WORLD/thief\"; \"$KIT\" keys \"$WORLD/thief\"; \"$KIT\" list \"$WORLD/thief\" 200 30 < \"$WORLD/servers.jsonl\" > \"$WORLD/web/servers.json\"", "isn't signed");
+  outside("cp \"$WORLD/good.json\" \"$WORLD/web/servers.json\""); v.refresh();
+  until("the good list is accepted again", 6000, [&] { return v.problem().isEmpty() && v.state() == "ready"; });
+
+  // no pass, no server
+  expect(lib.addGame("Test Arena", "crgame").isEmpty(), "the game wasn't added");
+  s.setPref("game", "my-test-arena"); lib.setProfile("my-test-arena", "server", "203.0.113.10");
+  o.compare();
+  until("without a pass no server is used", 25000, [&] { return o.state() == "idle"; });
+  expect(o.routes().size() == 1, "a server was compared without a pass");
+  expect(!v.setPass("hello").isEmpty() && !v.setPass(outside("\"$KIT\" pass \"$WORLD\" yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk= aa 5")).isEmpty(), "a wrong pass was taken");
+  const QString pass = outside("\"$KIT\" pass \"$WORLD\" " + v.deviceKey() + " goodpass 5");
+  ui.go("servers"); ui.settle(100);
+  if (auto* f = ui.win->findChild<QQuickItem*>("pass")) { f->property("input").value<QQuickItem*>()->forceActiveFocus(); f->setProperty("text", pass); ui.settle(50); } else fail("no field for the pass");
+  ui.click("Use pass");
+  expect(v.pass()["good"].toBool(), "the pass wasn't taken");
+  const auto mode = QFile::permissions(Store::configDir() + "/device.json");
+  expect(!(mode & (QFile::ReadGroup | QFile::ReadOther)), "others can read this device's key");
+  ui.look("servers with pass"); ui.inspect();
+
+  QProcess game;
+  QString out;
+  QObject::connect(&game, &QProcess::readyReadStandardOutput, [&] { out += game.readAllStandardOutput(); });
+  game.start("/bin/bash", {"-c", "exec -a crgame python3 -u " + here + "/game.py client"});
+  const auto now = [&] { const auto l = out.trimmed().split('\n'); return l.isEmpty() ? QString() : l.last(); };
+  lib.watch(true);
+  ui.go("dashboard"); ui.click("Optimize");
+  if (!until("the quickest server is chosen", 30000, [&] { return o.state() == "active" && on() == "n1"; })) return;
+  for (const auto& r : o.routes()) printf("        %-10s %6.1f ms  %s\n", qPrintable(r.toMap()["name"].toString()), r.toMap()["ping"].toDouble(), qPrintable(r.toMap()["error"].toString()));
+  expect(o.routes().size() == 3, "the impostor was compared too");
+  ui.settle(1000); game.write("new\n");
+  until("the match goes through it", 5000, [&] { return now().contains("198.51.101.2="); });
+  ui.settle(300); ui.look("servers dashboard"); ui.inspect();
+  ui.go("servers"); ui.settle(1500); ui.look("servers in use"); ui.inspect();
+  ui.go("privacy"); ui.settle(200); ui.look("servers privacy"); ui.inspect();
+
+  // by hand
+  ui.go("servers"); ui.settle(200); ui.click("Use now");
+  until("another one, picked by hand", 3000, [&] { return on() == "n2"; });
+  o.stop(); until("stopped", 6000, [&] { return o.state() == "idle"; });
+  ui.click("Choose"); expect(s.prefs()["servers"].toString().startsWith("server:"), "a server can't be chosen");
+  s.setPref("servers", "country:NL"); ui.go("dashboard"); ui.click("Optimize");
+  until("only the chosen country is used", 30000, [&] { return o.state() == "active" && o.routes().size() == 2 && on() == "n2"; });
+  o.stop(); until("stopped", 6000, [&] { return o.state() == "idle"; });
+  s.setPref("servers", "auto");
+
+  // a server dies in the middle of a match
+  ui.click("Optimize");
+  if (!until("optimizing again", 30000, [&] { return o.state() == "active" && on() == "n1"; })) return;
+  ui.settle(1000); game.write("new\n");
+  until("in a match", 5000, [&] { return now().contains("198.51.101.2="); });
+  outside("node_stop n1"); QElapsedTimer t; t.start();
+  until("its place is taken by the next server", 12000, [&] { return on() == "n2"; });
+  until("and the open match goes on there", 5000, [&] { return now().contains("198.51.102.2="); });
+  printf("        after %.1f s\n", t.elapsed() / 1000.0);
+  outside("node_start n1");
+  until("it comes back when it runs again", 60000, [&] { return on() == "n1"; });
+  // the pass is taken back on that server
+  outside("echo goodpass > \"$WORLD/n1/revoked\"");
+  until("a pass that was taken back stops working", 40000, [&] { return on() == "n2"; });
+  ui.go("routes");
+  until("and the page says so", 25000, [&] { for (const auto& r : o.routes()) if (r.toMap()["server"] == "n1" && r.toMap()["error"].toString().contains("taken back")) return true; return false; });
+  ui.look("servers taken back"); ui.inspect();
+  game.closeWriteChannel(); game.kill(); game.waitForFinished();
+  until("it stops when the game closes", 20000, [&] { return o.state() == "idle"; });
+  QStringList hosts; for (const auto& c : s.contacts()) hosts << c.toMap()["host"].toString();
+  expect(hosts.contains("lists.candyroute.test") && hosts.contains("198.51.101.2") && hosts.contains("203.0.113.10"), "the list of contacts is incomplete: " + hosts.join(' '));
+}
+
 int main(int argc, char** argv) {
   QTemporaryDir home;
   qputenv("HOME", home.path().toUtf8());
   qputenv("XDG_CONFIG_HOME", (home.path() + "/config").toUtf8());
   qputenv("XDG_DATA_HOME", (home.path() + "/data").toUtf8());
+  if (!qEnvironmentVariableIsSet("CANDYROUTE_NETWORK")) qputenv("CANDYROUTE_NETWORK", "/nonexistent");   // the tests never reach for the real servers
   qputenv("QT_QUICK_BACKEND", "software");
   qInstallMessageHandler(onMessage);
   QGuiApplication app(argc, argv);
@@ -458,7 +575,7 @@ int main(int argc, char** argv) {
   if (!ui.win) { printf("the window didn't open\n"); return 1; }
   sampleData(ui);
   ui.settle(200);
-  if (part == "pages") pages(ui); else if (part == "sizes") sizes(ui); else if (part.startsWith("looks")) looks(ui, part.right(1).toInt() - 1); else if (part == "clicks") clicks(ui); else if (part == "network") network(ui); else return 2;
+  if (part == "pages") pages(ui); else if (part == "sizes") sizes(ui); else if (part.startsWith("looks")) looks(ui, part.right(1).toInt() - 1); else if (part == "clicks") clicks(ui); else if (part == "network") network(ui); else if (part == "servers") servers(ui); else return 2;
   printf("%s: %s\n", qPrintable(part), failures ? qPrintable(QString("%1 failed").arg(failures)) : "all passed");
   return failures ? 1 : 0;
 }

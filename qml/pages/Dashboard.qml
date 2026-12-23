@@ -125,7 +125,7 @@ Page {
         title: "Routes"; icon: "route"
         extra: Btn { text: "All routes"; onClicked: page.go("routes") }
         T { visible: !Optimizer.routes.length; width: parent.width; wrapMode: Text.WordWrap; kind: "dim"
-            text: Store.relays.length ? (n => n === 1 ? "1 relay is ready to compare with your normal connection." : n ? n + " relays are ready to compare with your normal connection." : "Your relays are turned off. Turn one on in Routes.")(Store.relays.filter(r => r.enabled).length) : "Only your normal connection so far. Add a relay to give CandyRoute something to choose from." }
+            text: Servers.best.length && Store.prefs.servers !== "off" ? "CandyRoute's servers are ready to compare with your normal connection. The closest is " + Servers.list.filter(s => s.id === Servers.best)[0].city + "." : Store.relays.length ? (n => n === 1 ? "1 relay is ready to compare with your normal connection." : n ? n + " relays are ready to compare with your normal connection." : "Your relays are turned off. Turn one on in Routes.")(Store.relays.filter(r => r.enabled).length) : "Only your normal connection so far. Add a relay under Routes to give CandyRoute something to choose from." }
         Repeater {
             model: Optimizer.routes
             RouteRow { width: parent.width; route: modelData; compact: true }

@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QUrl>
@@ -20,6 +21,7 @@ const QVariantMap kDefaults = {
     {"page", "dashboard"}, {"game", ""}, {"window", ""}, {"uiSize", 100}, {"region", "eu-central-1"},
     {"compareSec", 10}, {"probeRate", 1}, {"autoSwitch", true}, {"minGainMs", 5}, {"minGainPct", 8},
     {"holdSec", 15}, {"cooldownSec", 60}, {"useLines", true}, {"wifiPower", true}, {"autoStart", false}, {"stopOnExit", true},
+    {"servers", "auto"}, {"serverAlways", false}, {"serverCheck", "start"}, {"gameDns", "system"}, {"history", true},
     {"folded", ""}, {"sliderBubble", true}, {"wheelStep", "normal"}, {"fineFactor", 5}, {"doubleClickReset", true}};
 const QStringList kOwn = {"page", "game", "window", "uiSize", "folded", "sliderBubble", "wheelStep", "fineFactor", "doubleClickReset"};   // not about the network
 constexpr int kMaxSessions = 300, kMaxLog = 400;
@@ -38,6 +40,9 @@ QVariant checked(const QString& key, const QVariant& v) {
     return ok ? QVariant(int(qBound(double(r.first), n, double(r.second)))) : QVariant();
   }
   if (key == "wheelStep" && !QStringList{"fine", "normal", "coarse"}.contains(v.toString())) return {};
+  if (key == "serverCheck" && !QStringList{"start", "manual"}.contains(v.toString())) return {};
+  if (key == "gameDns" && !QStringList{"system", "route"}.contains(v.toString())) return {};
+  if (key == "servers") { static const QRegularExpression ok("^(auto|off|country:[A-Z]{2}|server:[a-z0-9-]{1,32})$"); if (!ok.match(v.toString()).hasMatch()) return {}; }
   return v.toString().left(200);
 }
 }  // namespace
@@ -169,7 +174,21 @@ QList<Store::Relay> Store::enabledRelays() const {
 
 // ---- sessions and the log --------------------------------------------------
 
+void Store::clearLog() {
+  log_.clear();
+  for (const char* end : {"", ".1"}) QFile::remove(dataDir() + "/candyroute.log" + end);
+  emit logChanged();
+}
+
+void Store::contacted(const QString& host, const QString& why) {
+  for (auto& v : contacts_) if (auto m = v.toMap(); m["host"] == host && m["why"] == why) { m["times"] = m["times"].toInt() + 1; v = m; emit contactsChanged(); return; }
+  if (contacts_.size() >= 200) contacts_.removeFirst();
+  contacts_ << QVariantMap{{"host", host}, {"why", why}, {"times", 1}};
+  emit contactsChanged();
+}
+
 void Store::addSession(const QVariantMap& s) {
+  if (!prefs_["history"].toBool()) return;
   sessions_.prepend(s);
   while (sessions_.size() > kMaxSessions) sessions_.removeLast();
   writeJson(dataDir() + "/sessions.json", QJsonArray::fromVariantList(sessions_));

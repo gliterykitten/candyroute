@@ -8,10 +8,11 @@ A gaming network optimizer for Linux. CandyRoute measures your normal connection
 
 ## Before you start
 
-- **CandyRoute has no servers of its own.** The other routes are WireGuard relays you add (your own small server, or a VPN service that gives you a `.conf` file) or a second internet connection. Without one it can measure and diagnose, but there is nothing to switch to.
+- **CandyRoute's own servers don't exist yet.** Everything for them is built and tested, and they start with Germany, the Netherlands, France, the United Kingdom and Poland. Each one shows up in the app once it runs and has passed its tests. Until then, the other routes are WireGuard relays you add (your own small server, or a VPN service that gives you a `.conf` file) or a second internet connection. Without one, CandyRoute can measure and diagnose, but there is nothing to switch to.
 - **No program can beat distance.** A route helps when your provider takes a detour or drops packets. If direct is the best, CandyRoute says so and changes nothing.
 - An open match stays on its route. Press Optimize before you join.
 - Games that use IPv6 keep their normal route.
+- It isn't made for hiding: CandyRoute doesn't make you anonymous. [Privacy](PRIVACY.md)
 - Some games don't allow VPNs or relays. Check the rules of yours.
 
 ## Install on CachyOS or Arch
@@ -23,7 +24,7 @@ git clone https://github.com/gliterykitten/candyroute
 cd candyroute/packaging/arch && makepkg -si
 ```
 
-On other distributions you need Qt 6.4 or newer (base, declarative, svg), CMake, polkit, nftables, iproute2 and wireguard-tools:
+On other distributions you need Qt 6.4 or newer (base, declarative, svg), OpenSSL 3, CMake, polkit, nftables, iproute2 and wireguard-tools:
 
 ```bash
 cmake -S . -B build -DCMAKE_INSTALL_PREFIX=/usr && cmake --build build && sudo cmake --install build
@@ -40,7 +41,7 @@ While you play, CandyRoute keeps measuring direct too, so **Statistics** compare
 
 ## Make it yours
 
-Ten pink themes, light and dark, or one made from any colour. Eight frames, from stitches to lace and ribbons. Backgrounds, patterns or your own picture, roundedness, shadows, fonts, spacing, three dashboards, and animations you can slow down or turn off. Changes show at once and are kept when you press Apply.
+Ten pink themes, light and dark, or one made from any colour, and as many of your own as you like, to save, share and load. Every colour, your own fonts, eight frames from stitches to lace and ribbons, patterns or your own picture, transparency, corners, shadows, spacing, three dashboards, and animations you can slow down or turn off. Changes show at once with undo, and are kept when you press Apply.
 
 ![Four looks](docs/images/looks.png)
 
@@ -48,5 +49,7 @@ Ten pink themes, light and dark, or one made from any colour. Eight frames, from
 
 - [How it works](docs/ARCHITECTURE.md)
 - [Benchmarks and targets](docs/BENCHMARKS.md)
+- [Security](SECURITY.md) and [privacy](PRIVACY.md)
+- [Running CandyRoute's servers](docs/SERVERS.md)
 
 Licence: GPL-3.0-or-later. The Rubik font is under the [OFL](assets/fonts/Rubik-OFL.txt).
