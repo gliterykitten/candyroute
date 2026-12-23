@@ -76,7 +76,7 @@ class Patterns : public QQuickImageProvider {
   }
 };
 
-Shell::Shell() : servers(&store), optimizer(&store, &library, &servers) {
+Shell::Shell() : servers(&store), optimizer(&store, &library, &servers), background(&store, &library, &optimizer) {
   for (const char* w : {"Light", "Regular", "Medium", "SemiBold", "Bold", "ExtraBold"}) QFontDatabase::addApplicationFont(QString(":/assets/fonts/Rubik-%1.ttf").arg(w));
   look.init();
   qmlRegisterSingletonInstance("CandyRoute", 1, 0, "Store", &store);
@@ -84,6 +84,7 @@ Shell::Shell() : servers(&store), optimizer(&store, &library, &servers) {
   qmlRegisterSingletonInstance("CandyRoute", 1, 0, "Library", &library);
   qmlRegisterSingletonInstance("CandyRoute", 1, 0, "Servers", &servers);
   qmlRegisterSingletonInstance("CandyRoute", 1, 0, "Optimizer", &optimizer);
+  qmlRegisterSingletonInstance("CandyRoute", 1, 0, "Background", &background);
   qmlRegisterType<FrameItem>("CandyRoute", 1, 0, "FrameItem");
   qmlRegisterType<ChartItem>("CandyRoute", 1, 0, "ChartItem");
   engine.addImageProvider("icon", new Icons);

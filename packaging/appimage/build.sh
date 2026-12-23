@@ -28,6 +28,11 @@ for m in json.load(sys.stdin):
     if m.get("path"): print(m["path"])' | sort -u | while read -r p; do
   to=$dir/usr/qml/${p#"$qml"/}; mkdir -p "$to"; cp -L "$p"/* "$to/" 2>/dev/null || true       # folders inside are modules of their own
 done
+# the file window loads these by itself, so the scanner doesn't see them; without them it closes the app
+for m in QtQuick/Templates QtQuick/Layouts QtQuick/Controls QtQuick/Controls/impl QtQuick/Controls/Basic QtQuick/Controls/Basic/impl QtQuick/Controls/Fusion QtQuick/Controls/Fusion/impl Qt/labs/folderlistmodel; do
+  [ -f "$qml/$m/qmldir" ] || { echo "The Qt module $m isn't installed."; exit 1; }
+  mkdir -p "$dir/usr/qml/$m"; find "$qml/$m" -maxdepth 1 -type f -exec cp -L -t "$dir/usr/qml/$m/" {} +
+done
 for p in platforms/libqxcb.so platforms/libqwayland-generic.so platforms/libqwayland-egl.so platforms/libqoffscreen.so \
          tls/libqopensslbackend.so iconengines imageformats platforminputcontexts xcbglintegrations \
          wayland-decoration-client wayland-graphics-integration-client wayland-shell-integration; do

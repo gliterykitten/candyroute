@@ -4,6 +4,7 @@
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 
+#include "background.h"
 #include "library.h"
 #include "look.h"
 #include "optimizer.h"
@@ -19,5 +20,6 @@ struct Shell {
   Library library;
   Servers servers;
   Optimizer optimizer;
+  Background background;
   QQmlApplicationEngine engine;   // last, so it goes first
 };

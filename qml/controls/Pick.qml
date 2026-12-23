@@ -13,6 +13,7 @@ Rectangle {
     property string name: ""
     readonly property var item: { for (const m of model) if (m.id === current) return m; return null }
     signal picked(string id)
+    signal opening()                  // the last moment to bring the model up to date
     implicitWidth: 230; implicitHeight: Theme.ctl
     radius: Theme.r(9)
     border.width: Theme.line
@@ -29,6 +30,7 @@ Rectangle {
         readonly property var shown: p.model.filter(m => m.text.toLowerCase().indexOf(filter.toLowerCase()) >= 0)
         property rect box
         function open() {
+            p.opening()
             const top = p.Window.contentItem
             parent = top
             const at = p.mapToItem(top, 0, 0), h = Math.min(300, p.model.length * Theme.ctl + 10 + (p.model.length > 9 ? Theme.ctl + 6 : 0))
@@ -67,6 +69,7 @@ Rectangle {
                 delegate: Rectangle {
                     required property var modelData
                     required property int index
+                    Accessible.role: Accessible.ListItem; Accessible.name: modelData.text; Accessible.onPressAction: list.choose(index)
                     width: view.width; height: Theme.ctl
                     radius: Theme.r(8)
                     color: ListView.isCurrentItem ? Theme.t.raised : "transparent"

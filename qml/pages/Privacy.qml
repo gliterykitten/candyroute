@@ -21,7 +21,8 @@ Page {
     Card {
         width: parent.width; title: "Right now"; icon: "shield"; main: true
         P {
-            text: !page.used || page.used.kind === "direct" ? "Nothing takes a detour. Every program uses your normal connection."
+            text: Optimizer.matchOn.length ? "Your open match goes over " + Optimizer.matchOn + ". The next one goes over " + page.used.name + ". Every other program uses your normal connection."
+                : !page.used || page.used.kind === "direct" ? "Nothing takes a detour. Every program uses your normal connection."
                 : page.used.kind === "line" ? "Your game uses " + page.used.name + ". No server is in between."
                 : "Your game's packets go through " + page.used.name + " (" + page.used.detail + "). Every other program uses your normal connection."
         }

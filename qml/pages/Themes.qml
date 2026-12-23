@@ -12,7 +12,7 @@ Page {
     property bool sure: false
     onCurrentChanged: { sure = false; nm.text = current ? current.name : "" }
     FileDialog { id: imp; title: "Import a theme"; nameFilters: ["CandyRoute theme (*.json)"]; onAccepted: { const r = Look.importTheme(Store.path(selectedFile)); if (r.ok) Look.load(r.id); Store.say(r.message) } }
-    FileDialog { id: exp; title: "Export this look"; fileMode: FileDialog.SaveFile; defaultSuffix: "json"; nameFilters: ["CandyRoute theme (*.json)"]; onAccepted: Store.say(Look.exportTheme("", Store.path(selectedFile)).message) }
+    FileDialog { id: exp; title: "Export this look"; fileMode: FileDialog.SaveFile; acceptLabel: "Save"; defaultSuffix: "json"; nameFilters: ["CandyRoute theme (*.json)"]; onAccepted: Store.say(Look.exportTheme("", Store.path(selectedFile)).message) }
 
     Card {
         width: parent.width; title: "Light or dark"; icon: "drop"; subtitle: "Switches to the last light or dark theme you applied"
@@ -75,7 +75,7 @@ Page {
     }
     Card {
         width: parent.width; title: "Share themes"; icon: "file"; subtitle: "A theme is one small file. A background picture goes inside it."
-        Opt { title: "Export"; text: "Saves the look on screen as a theme file."; Btn { text: "Export…"; icon: "save"; onClicked: exp.open() } }
+        Opt { title: "Export"; text: "Saves the look on screen as a theme file."; Btn { text: "Export…"; icon: "save"; onClicked: { exp.selectedFile = Store.saveAs("CandyRoute look.json"); exp.open() } } }
         Opt { last: true; title: "Import"; text: "Adds a theme file to your themes and previews it."; Btn { text: "Import…"; icon: "file"; onClicked: imp.open() } }
     }
 }

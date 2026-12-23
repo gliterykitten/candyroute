@@ -21,9 +21,10 @@ const QVariantMap kDefaults = {
     {"page", "dashboard"}, {"game", ""}, {"window", ""}, {"uiSize", 100}, {"region", "eu-central-1"},
     {"compareSec", 10}, {"probeRate", 1}, {"autoSwitch", true}, {"minGainMs", 5}, {"minGainPct", 8},
     {"holdSec", 15}, {"cooldownSec", 60}, {"useLines", true}, {"wifiPower", true}, {"autoStart", false}, {"stopOnExit", true},
+    {"closeToTray", true}, {"minimizeToTray", true}, {"trayTold", false},
     {"servers", "auto"}, {"serverAlways", false}, {"serverCheck", "start"}, {"gameDns", "system"}, {"history", true},
     {"folded", ""}, {"sliderBubble", true}, {"wheelStep", "normal"}, {"fineFactor", 5}, {"doubleClickReset", true}};
-const QStringList kOwn = {"page", "game", "window", "uiSize", "folded", "sliderBubble", "wheelStep", "fineFactor", "doubleClickReset"};   // not about the network
+const QStringList kOwn = {"page", "game", "window", "uiSize", "folded", "sliderBubble", "wheelStep", "fineFactor", "doubleClickReset", "closeToTray", "minimizeToTray", "trayTold"};   // not about the network
 constexpr int kMaxSessions = 300, kMaxLog = 400;
 
 // A saved value of the wrong type or a silly size must not break anything.
@@ -102,11 +103,19 @@ QString Store::appImage() {
   return !file.isEmpty() && !dir.isEmpty() && QCoreApplication::applicationFilePath().startsWith(QDir(dir).canonicalPath() + "/") ? file : QString();
 }
 
+QUrl Store::saveAs(const QString& name) const {
+  const QFileInfo f(QDir::homePath() + "/" + name);
+  QString path = f.filePath();
+  for (int i = 2; QFileInfo::exists(path) && i < 1000; ++i) path = f.path() + "/" + f.completeBaseName() + QString(" %1.").arg(i) + f.suffix();
+  return QUrl::fromLocalFile(path);
+}
+
 void Store::restart() {
   if (save_.isActive()) { save_.stop(); writeJson(configDir() + "/settings.json", QJsonObject::fromVariantMap(prefs_)); }
   // the new window sets its own size; this one's must not be passed on
   auto env = QProcessEnvironment::systemEnvironment();
   if (sizeAtStart_ != 100) env.remove("QT_SCALE_FACTOR");
+  emit restarting();
   QProcess p;
   p.setProgram(appImage().isEmpty() ? QCoreApplication::applicationFilePath() : appImage());   // an AppImage's inside goes away with it
   p.setProcessEnvironment(env);

@@ -32,7 +32,7 @@ cmake -S . -B build -DCMAKE_INSTALL_PREFIX=/usr && cmake --build build && sudo c
 
 ### As one file, without installing
 
-`packaging/appimage/build.sh` makes an AppImage. Allow it to run, then open it:
+Download the AppImage from [Releases](https://github.com/gliterykitten/candyroute/releases/latest), or make one with `packaging/appimage/build.sh`. Allow it to run, then open it:
 
 ```bash
 chmod +x CandyRoute-1.0.0-x86_64.AppImage
@@ -51,6 +51,18 @@ Your system still needs polkit, nftables, iproute2 and wireguard-tools to move a
 4. Press **Optimize**, type your password, and start the game.
 
 While you play, CandyRoute keeps measuring direct too, so **Statistics** compares both over the same minutes. A route that dies is left after about five seconds.
+
+A match that is already open stays on the route it started with. The Dashboard says so, and the next match uses the better route.
+
+### In the background
+
+Closing the window sends CandyRoute to the system tray, and optimizing goes on. Click the candy to get the window back; it has a green light while a game is being optimized. A right click offers **Open CandyRoute**, **Start Optimization**, **Stop Optimization** and **Exit CandyRoute**. Exit stops optimizing, puts your network back and ends every part of CandyRoute.
+
+**Settings** has *Open when I log in*, which starts CandyRoute in the tray. On a desktop without a tray, closing the window exits, so CandyRoute never runs where you can't see it.
+
+- **KDE Plasma**: nothing to set up.
+- **Hyprland**: your bar needs a tray, such as Waybar's `tray` module. Hyprland itself doesn't open programs at login from this setting; Settings then shows the one line to add, with a button to copy it.
+- Minimizing goes to the tray only on X11. Wayland doesn't tell programs that they were minimized.
 
 ## Make it yours
 

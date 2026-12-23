@@ -13,6 +13,8 @@
 //
 // Only packets from the game's cgroup are marked, so nothing else on the
 // computer changes its path. A connection keeps the route it started on.
+// The kernel ties a socket to the cgroup it was opened in, so UDP sockets that
+// the game had before are recognised by their ports instead.
 // Whoever runs the other end of a tunnel can answer the game and nothing else:
 // connections from there to this computer, or through it, are refused.
 //
@@ -24,10 +26,11 @@
 //   move <slot>             the same, and open connections are moved too
 //   dns <address|->         the game's own name lookups go through its tunnel to this resolver
 //   wifi <device>           no Wi-Fi power saving until the end
-//   flows                   what the game talks to: "flow ip proto port packets bytes"
+//   flows                   what the game talks to: "flow ip proto port slot packets"
 //   quit
 // Every command is answered by "ok <command>" or "err <command> <why>".
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/netfilter/nfnetlink.h>
@@ -147,6 +150,7 @@ class Router {
       if (device(ifName(s))) run({"ip", "link", "del", ifName(s)});
       if (used_.count(s) || first_) run({"ip", "-4", "route", "flush", "table", table(s)});
     }
+    old_.clear();
     used_.clear();
     std::istringstream j(slurp(kJournal));
     for (std::string what, name, value; j >> what >> name >> value;) {
@@ -233,6 +237,7 @@ class Router {
       if (spit(cgroup() + "/cgroup.procs", pid)) homes_[pid] = home;
       else if (exists("/proc/" + pid)) why = "process " + pid + " could not be moved: " + std::strerror(errno);
     }
+    ports();
     if (!why.empty()) throw Fail{why};
   }
 
@@ -273,11 +278,12 @@ class Router {
 
   void flows() {
     if (!nft_) return;
-    const std::string text = run({"nft", "-n", "list", "set", "inet", "candyroute", "seen"}).out;
-    static const std::regex one(R"((\d+\.\d+\.\d+\.\d+) \. (\w+) \. (\d+)[^,}]*?packets (\d+) bytes (\d+))");
+    ports();
+    const std::string text = run({"nft", "-n", "list", "set", "inet", "candyroute", "via"}).out;
+    static const std::regex one(R"((\d+\.\d+\.\d+\.\d+) \. (\w+) \. (\d+) \. (0x[0-9a-f]+)[^,}]*?packets (\d+))");
     for (std::sregex_iterator it(text.begin(), text.end(), one), end; it != end; ++it) {
       const std::string p = (*it)[2] == "17" ? "udp" : (*it)[2] == "6" ? "tcp" : (*it)[2].str();
-      std::printf("flow %s %s %s %s %s\n", (*it)[1].str().c_str(), p.c_str(), (*it)[3].str().c_str(), (*it)[4].str().c_str(), (*it)[5].str().c_str());
+      std::printf("flow %s %s %s %lu %s\n", (*it)[1].str().c_str(), p.c_str(), (*it)[3].str().c_str(), std::stoul((*it)[4].str(), nullptr, 16) - kMark, (*it)[5].str().c_str());
     }
   }
 
@@ -308,6 +314,44 @@ class Router {
          "table inet candyroute { chain guard { iifname \"candyroute*\" ct state != { established, related } drop\n}\n chain through { iifname \"candyroute*\" drop\n}\n}\n");
   }
 
+  // The local UDP ports of every process in the game's cgroup.
+  void ports() {
+    char ours[64] = {}, theirs[64];
+    if (readlink("/proc/self/ns/net", ours, sizeof ours - 1) < 0) return;
+    std::set<std::string> inodes;
+    std::istringstream procs(slurp(cgroup() + "/cgroup.procs"));
+    for (std::string pid; procs >> pid;) {
+      const std::string dir = "/proc/" + pid;
+      std::memset(theirs, 0, sizeof theirs);
+      if (readlink((dir + "/ns/net").c_str(), theirs, sizeof theirs - 1) < 0 || std::strcmp(ours, theirs) != 0) continue;   // its ports are not ours
+      DIR* fds = opendir((dir + "/fd").c_str());
+      if (!fds) continue;
+      while (const dirent* e = readdir(fds)) {
+        char to[64] = {};
+        if (readlink((dir + "/fd/" + e->d_name).c_str(), to, sizeof to - 1) > 0 && std::strncmp(to, "socket:[", 8) == 0) inodes.insert(std::string(to + 8, std::strcspn(to + 8, "]")));
+      }
+      closedir(fds);
+    }
+    std::set<unsigned> now;
+    for (const char* f : {"/proc/self/net/udp", "/proc/self/net/udp6"}) {     // udp6: many games use one socket for both
+      std::istringstream in(slurp(f));
+      std::string line;
+      std::getline(in, line);
+      while (std::getline(in, line)) {
+        std::istringstream l(line);
+        std::string no, local, remote, state, queues, timer, retrans, uid, timeout, inode;
+        l >> no >> local >> remote >> state >> queues >> timer >> retrans >> uid >> timeout >> inode;
+        const auto colon = local.rfind(':');
+        if (colon != std::string::npos && inodes.count(inode)) now.insert(unsigned(std::strtoul(local.c_str() + colon + 1, nullptr, 16)));
+      }
+    }
+    now.erase(0);
+    if (now == old_) return;
+    std::string list;
+    for (const unsigned p : now) list += (list.empty() ? "" : ", ") + std::to_string(p);
+    if (run({"nft", "-f", "-"}, "flush set inet candyroute old\n" + (list.empty() ? "" : "add element inet candyroute old { " + list + " }\n")).code == 0) old_ = now;
+  }
+
   void prepare() {
     if (nft_) return;
     if (cgroupRoot_.empty()) throw Fail{"this system has no cgroup v2"};
@@ -317,10 +361,12 @@ class Router {
     const std::string path = (cgroupRoot_.size() > base.size() ? cgroupRoot_.substr(base.size() + 1) + "/" : "") + "candyroute";
     must({"nft", "-f", "-"},
          "table inet candyroute {\n"
-         " set seen { type ipv4_addr . inet_proto . inet_service; flags dynamic,timeout; timeout 30s; size 4096; counter; }\n"
+         " set seen { type ipv4_addr . inet_proto . inet_service; flags dynamic,timeout; timeout 30s; size 4096; }\n"
+         " set via { type ipv4_addr . inet_proto . inet_service . mark; flags dynamic,timeout; timeout 30s; size 4096; counter; }\n"
+         " set old { type inet_service; }\n"
          " chain game { }\n"
          " chain dns { type nat hook output priority -100; policy accept; }\n"
-         " chain out { type route hook output priority mangle; policy accept; socket cgroupv2 level 1 \"" + path + "\" jump game; }\n"
+         " chain out { type route hook output priority mangle; policy accept; socket cgroupv2 level 1 \"" + path + "\" goto game; udp sport @old goto game; }\n"
          " chain nat { type nat hook postrouting priority srcnat; policy accept; ct mark " + mark(1) + "-" + mark(kSlots) + " masquerade; }\n"
          "}\n");
     nft_ = true;
@@ -340,6 +386,8 @@ class Router {
          " ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } return\n"
          " meta l4proto { tcp, udp } update @seen { ip daddr . meta l4proto . th dport }\n"
          " ct state new ct mark 0 ct mark set " + mark(slot_) + "\n"
+         " ct mark 0 ct mark set " + mark(0) + "\n"          // under way before: it stays, until it has to be moved
+         " update @via { ip daddr . meta l4proto . th dport . ct mark }\n"
          " ct mark " + mark(1) + "-" + mark(kSlots) + " meta mark set ct mark\n"
          "}\n}\n");
   }
@@ -376,6 +424,7 @@ class Router {
   std::string dns_;
   bool nft_ = false, first_ = true;
   std::set<int> used_;
+  std::set<unsigned> old_;                     // ports in the set "old"
   std::map<std::string, std::string> homes_;   // pid -> the cgroup it came from
 };
 

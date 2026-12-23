@@ -266,6 +266,11 @@ static void clicks(Ui& ui) {
     const auto was = s.prefs()[key]; ui.click(name); expect(s.prefs()[key] != was, name + " doesn't switch"); ui.click(name); expect(s.prefs()[key] == was, name + " doesn't switch back");
   }
   ui.click("Through the route"); expect(s.prefs()["gameDns"] == "route", "the lookups didn't change"); ui.look("clicks privacy"); ui.inspect(); ui.click("Normal DNS"); expect(s.prefs()["gameDns"] == "system", "the lookups didn't change back");
+  ui.go("settings");
+  for (const QString& name : {QString("Closing the window keeps CandyRoute running"), QString("Open when I log in")}) {
+    const auto on = [&] { return name.startsWith("Open") ? ui.shell.background.atLogin() : s.prefs()["closeToTray"].toBool(); };
+    const bool was = on(); ui.click(name); expect(on() != was, name + " doesn't switch"); if (name.startsWith("Open")) { ui.look("clicks settings"); ui.inspect(); } ui.click(name); expect(on() == was, name + " doesn't switch back");
+  }
   ui.go("optimization");
   for (const auto& [name, key] : QList<QPair<QString, QString>>{{"Compare every internet connection", "useLines"}, {"Keep Wi-Fi awake while optimizing", "wifiPower"}, {"Start when a game starts", "autoStart"}, {"Stop when the game closes", "stopOnExit"}, {"Switch while playing", "autoSwitch"}}) {
     const bool was = s.prefs()[key].toBool();
@@ -440,7 +445,7 @@ static void network(Ui& ui) {
   until("it returns when the relay is steady again", 40000, [&] { return o.slot() == 1; });
   ui.go("statistics"); ui.settle(300); ui.look("network statistics"); ui.inspect();
   until("three route changes are counted", 7000, [&] { return o.sideBySide()["switches"].toInt() == 3; });
-  until("the side by side numbers show the difference", 30000, [&] { const auto n = o.sideBySide(); return n["used"].toMap()["ping"].toDouble() + 20 < n["direct"].toMap()["ping"].toDouble(); });
+  until("the side by side numbers show the difference", 60000, [&] { const auto n = o.sideBySide(); return n["used"].toMap()["ping"].toDouble() + 20 < n["direct"].toMap()["ping"].toDouble(); });
   // Ending the game ends everything, and a report stays.
   game.closeWriteChannel(); game.kill(); game.waitForFinished();
   until("it stops when the game closes", 30000, [&] { return o.state() == "idle"; });

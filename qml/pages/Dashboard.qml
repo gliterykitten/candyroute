@@ -46,7 +46,7 @@ Page {
             onPChanged: requestPaint()
             onPaint: { const c = getContext("2d"); c.reset(); c.lineWidth = 5; c.lineCap = "round"; c.strokeStyle = Theme.t.hot.toString(); c.beginPath(); c.arc(width / 2, height / 2, width / 2 - 4, -Math.PI / 2, -Math.PI / 2 + Math.max(0.03, p) * 2 * Math.PI); c.stroke() }
         }
-        Press { id: gm; enabled: go.ready && Optimizer.state !== "stopping"; radius: go.radius; name: page.busy ? "Stop" : "Optimize"; onAct: page.busy ? Optimizer.stop() : Optimizer.start(page.gameId) }
+        Press { id: gm; enabled: go.ready && Optimizer.state !== "stopping"; radius: go.radius; name: Optimizer.state === "active" ? "Stop" : page.busy ? "Cancel" : "Optimize"; onAct: page.busy ? Optimizer.stop() : Optimizer.start(page.gameId) }
     }
     component Numbers: Flow {
         spacing: Theme.sp(26)
@@ -62,7 +62,8 @@ Page {
         T { width: parent.width; horizontalAlignment: parent.centered ? Text.AlignHCenter : Text.AlignLeft; kind: "hero"; text: page.chosen ? page.game.name : "Pick a game to start"; elide: Text.ElideRight }
         T {
             width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: parent.centered ? Text.AlignHCenter : Text.AlignLeft; color: Theme.t.textSoft
-            text: page.active ? "Playing over " + (page.used.name || "Direct") + ". " + (Optimizer.gameSeen ? "The game is running." : "Start the game whenever you like.")
+            text: page.active && Optimizer.matchOn.length ? "Your open match stays on " + Optimizer.matchOn + ". The next one goes over " + (page.used.name || "Direct") + "."
+                : page.active ? "Playing over " + (page.used.name || "Direct") + ". " + (Optimizer.gameSeen ? "The game is running." : "Start the game whenever you like.")
                 : page.busy ? Optimizer.status
                 : Optimizer.problem.length ? Optimizer.problem
                 : !page.chosen ? "Choose one in Games. CandyRoute measures every route to its server and uses the best."

@@ -11,7 +11,7 @@ Page {
     property string only: ""
     property bool clearing: false
     readonly property var past: Store.sessions.filter(s => !only.length || s.gameId === only)
-    FileDialog { id: save; title: "Save the report"; fileMode: FileDialog.SaveFile; defaultSuffix: "csv"; nameFilters: ["CSV table (*.csv)"]; onAccepted: Store.say(Store.exportSessions(selectedFile) || "The report was saved.") }
+    FileDialog { id: save; title: "Save the report"; fileMode: FileDialog.SaveFile; acceptLabel: "Save"; defaultSuffix: "csv"; nameFilters: ["CSV table (*.csv)"]; onAccepted: Store.say(Store.exportSessions(selectedFile) || "The report was saved.") }
 
     component Bar: Item {
         id: bar
@@ -71,7 +71,7 @@ Page {
         width: parent.width; title: "Past sessions"; icon: "log"; subtitle: "Kept on this computer only"
         extra: Row { spacing: 8; visible: Store.sessions.length > 0
             Pick { width: 180; model: { const seen = {}, out = [{ id: "", text: "All games" }]; for (const s of Store.sessions) if (!seen[s.gameId]) { seen[s.gameId] = 1; out.push({ id: s.gameId, text: s.game }) } return out } current: page.only; onPicked: (id) => page.only = id }
-            Btn { icon: "save"; tip: "Save as a table (CSV)"; onClicked: save.open() }
+            Btn { icon: "save"; tip: "Save as a table (CSV)"; onClicked: { save.selectedFile = Store.saveAs("CandyRoute report.csv"); save.open() } }
             Btn { icon: "trash"; text: page.clearing ? "Really clear" : ""; tip: "Clear the history"; onClicked: { if (page.clearing) Store.clearSessions(); page.clearing = !page.clearing } } }
         T { visible: !page.past.length; width: parent.width; wrapMode: Text.WordWrap; kind: "dim"; text: "Sessions of 20 seconds or more are listed here, with direct and the used route side by side." }
         Repeater {

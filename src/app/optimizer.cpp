@@ -117,6 +117,7 @@ void Optimizer::begin(const QString& game, bool compareOnly) {
   game_ = game; compareOnly_ = compareOnly; problem_.clear();
   gameSeen_ = pinned_ = helperReady_ = restarted_ = false;
   slot_ = switches_ = waiting_ = ticks_ = 0;
+  matchSlot_ = -1;
   goneSince_ = -1;
   target_ = {};
   routes_.clear(); adopted_.clear(); flowPackets_.clear(); flowRate_.clear(); checked_.clear(); sideBySide_.clear();
@@ -299,8 +300,8 @@ void Optimizer::helperLine(const QString& line) {
   const auto w = line.split(' ');
   if (w.size() < 2) return;
   if (w[0] == "flow" && w.size() == 6) {
-    const QString key = w[1] + " " + w[2] + " " + w[3];
-    const qint64 n = w[4].toLongLong();
+    const QString key = w[1] + " " + w[2] + " " + w[3] + " " + w[4];
+    const qint64 n = w[5].toLongLong();
     flowRate_[key] = flowPackets_.count(key) ? n - flowPackets_[key] : 0;
     flowPackets_[key] = n;
     return;
@@ -456,6 +457,7 @@ void Optimizer::switchTo(const cr::Decision& d, bool byHand) {
   slot_ = d.slot;
   switchedAt_ = cr::monotonicNow();
   if (helper_ && helperReady_) send((d.failover ? "move " : "route ") + QString::number(d.slot));
+  if (d.failover) { matchSlot_ = -1; flowPackets_.clear(); flowRate_.clear(); }   // the open match was moved too: count anew
   selector_.switched(cr::monotonicNow());
   status_ = QString::fromStdString(d.reason);
   store_->note(tr("Route: %1. %2").arg(to->name, status_));
@@ -518,20 +520,29 @@ void Optimizer::adopt() {
   if (!line.isEmpty()) send("game" + line);
 }
 
+QString Optimizer::matchOn() const {
+  if (state_ != "active" || matchSlot_ < 0 || matchSlot_ == slot_) return {};
+  for (const auto& r : routes_) if (r.slot == matchSlot_) return r.name;
+  return {};
+}
+
 // The busiest UDP conversation is the match; without one, the busiest TCP one.
 void Optimizer::readFlows() {
-  if (state_ != "active" || target_.kind == "custom") return;
+  if (state_ != "active") return;
   if (helper_ && helperReady_ && !adopted_.empty()) {
     QString best;
     qint64 rate = 0;
     for (const auto& [k, n] : flowRate_) {
       const qint64 weight = k.contains(" udp ") ? n * 1000 : n;
-      const int port = k.section(' ', 2).toInt();
+      const int port = k.section(' ', 2, 2).toInt();
       if (n >= 40 && weight > rate && port != 53 && port != 443) { best = k; rate = weight; }   // 443: launchers, voice, telemetry
     }
-    if (!best.isEmpty()) checkServer(best.section(' ', 0, 0).toStdString(), best.section(' ', 2).toInt(), best.contains(" udp "));
+    const int on = best.isEmpty() ? -1 : best.section(' ', 3).toInt();
+    if (on != matchSlot_) { matchSlot_ = on; emit stateChanged(); }
+    if (!best.isEmpty() && target_.kind != "custom") checkServer(best.section(' ', 0, 0).toStdString(), best.section(' ', 2, 2).toInt(), best.contains(" udp "));
     return;
   }
+  if (target_.kind == "custom") return;
   const auto pids = library_->pids(game_);
   for (const auto& c : cr::connections(pids))
     if (c.port != 443 && c.port != 80 && c.port != 53) { checkServer(c.ip, c.port, c.udp); return; }
@@ -594,6 +605,7 @@ void Optimizer::end(const QString& why) {
   if (helper_) {
     setState("stopping", tr("Putting your network back…"));
     helper_->closeWriteChannel();
+    if (!helperReady_) helper_->terminate();   // still asking for the password: take the question back
   } else {
     setState("idle", compareOnly_ ? why : QString());
     emit finished();

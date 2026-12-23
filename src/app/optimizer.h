@@ -29,6 +29,7 @@ class Optimizer : public QObject {
   Q_PROPERTY(QString game READ game NOTIFY stateChanged)
   Q_PROPERTY(bool gameSeen READ gameSeen NOTIFY stateChanged)
   Q_PROPERTY(int slot READ slot NOTIFY stateChanged)             // the route in use
+  Q_PROPERTY(QString matchOn READ matchOn NOTIFY stateChanged)   // an open match that stays on another route: that route's name
   Q_PROPERTY(QVariantMap target READ target NOTIFY stateChanged) // {text, ip, kind}
   Q_PROPERTY(QVariantList routes READ routes NOTIFY measured)
   Q_PROPERTY(QVariantMap sideBySide READ sideBySide NOTIFY measured)   // {direct, used, seconds}
@@ -48,6 +49,7 @@ class Optimizer : public QObject {
   QString game() const { return game_; }
   bool gameSeen() const { return gameSeen_; }
   int slot() const { return slot_; }
+  QString matchOn() const;
   QVariantMap target() const;
   QVariantList routes() const;
   QVariantMap sideBySide() const;
@@ -110,6 +112,7 @@ class Optimizer : public QObject {
   Servers* servers_;
   QString state_ = "idle", status_, problem_, game_;
   bool compareOnly_ = false, gameSeen_ = false, pinned_ = false, helperReady_ = false, restarted_ = false;
+  int matchSlot_ = -1;                                          // the route of the busiest connection, -1: none seen
   int slot_ = 0, switches_ = 0, waiting_ = 0, run_ = 0, epoch_ = 0;
   Target target_;
   std::vector<Route> routes_;

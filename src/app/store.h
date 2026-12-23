@@ -27,6 +27,7 @@ class Store : public QObject {
   ~Store() override;
 
   QVariantMap prefs() const { return prefs_; }
+  Q_INVOKABLE QUrl saveAs(const QString& name) const;   // where a file window starts, with a name that is still free
   Q_INVOKABLE void setPref(const QString& key, const QVariant& value);
   Q_INVOKABLE void resetPrefs();                                        // the network ones
   int sizeAtStart() const { return sizeAtStart_; }
@@ -69,6 +70,7 @@ class Store : public QObject {
   void sessionsChanged();
   void logChanged();
   void contactsChanged();
+  void restarting();              // the next CandyRoute starts in a moment
   void toast(const QString& text);
 
  private:

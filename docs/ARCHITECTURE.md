@@ -51,6 +51,16 @@ New places need no new app: they are added to the list. `docs/SERVERS.md` has th
 
 The helper refuses every connection that comes out of a tunnel and doesn't answer one from here. With "Through the route" under Privacy, the game's own name lookups go to Quad9 through the tunnel. Lookups that a program leaves to a system service such as systemd-resolved are that service's own, so they keep the normal way.
 
+## In the background
+
+`src/app/background.cpp` speaks the StatusNotifierItem and dbusmenu protocols over D-Bus itself, because Qt looks for a tray only once, when a program starts. At login the bar often comes later, and bars get restarted. The window is hidden only while a tray host is really registered.
+
+Exit, Ctrl+Q, logging out and SIGTERM all take the same way: tell the helper to quit, wait until it has undone everything, end. If that takes more than 12 seconds the app ends anyway, and the helper cleans up when it notices.
+
+A lock file and a socket in `$XDG_RUNTIME_DIR` keep it to one instance. A second start shows the window of the first. `candyroute --tray` starts without a window; if no tray shows up within 30 seconds, the window opens.
+
+`tests/test_tray.sh` tries all of it in Waybar.
+
 ## Undoing it
 
 The helper keeps a journal in `/run`. It removes everything when it is told to quit, when the app disappears, when it is ended by a signal, and, after a crash, the next time it starts. By hand: `sudo /usr/lib/candyroute/candyroute-helper --clean`.

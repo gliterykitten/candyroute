@@ -33,6 +33,8 @@ check "game is adopted"                  '[ "$(say game $GAME)" = "ok game $GAME
 check "game starts on the normal route"  'last | grep -q "192.0.2.2="'
 check "route 1 accepted"                 '[ "$(say route 1)" = "ok route 1" ]'
 check "an open match is not interrupted" 'l=$(last); echo "$l" | grep -q "192.0.2.2=" && ! echo "$l" | grep -q "10.9.0.1"'
+check "though it is recognised"          'say flows | grep -qE "^flow 203.0.113.10 udp 27015 0 [0-9]+"'
+check "and can be moved"                 '[ "$(say move 1)" = "ok move 1" ] && last | grep -q "10.9.0.1=" && say move 0 | grep -q ok && last | grep -q "192.0.2.2="; say route 1 >/dev/null'
 echo new >&5
 check "the next match uses the relay"    'l=$(last); echo "$l" | grep -q "10.9.0.1=" && ! echo "$l" | grep -q "192.0.2.2"'
 check "other programs stay direct"       '[ "$(in_ns cr-pc python3 -c "
@@ -41,7 +43,7 @@ for i in range(9):
     s.sendto(b\"x\",(\"203.0.113.10\",27015))
     try: print(s.recv(99).decode()); break
     except OSError: pass")" = "192.0.2.2" ]'
-check "the game server is discovered"    'say flows | grep -qE "^flow 203.0.113.10 udp 27015 [0-9]+ [0-9]+"'
+check "the game server is discovered"    'say flows | grep -qE "^flow 203.0.113.10 udp 27015 1 [0-9]+"'
 in_ns cr-pc "$BUILD/candyroute-bench" 203.0.113.10 --via candyroute1 --seconds 6 --rate 10 | tee "$WORLD/bench" | sed 's/^/        /'
 check "the relay measures faster"        'awk "/^direct/{d=\$2} /^candyroute1/{r=\$2} END{exit !(d>55 && r>0 && r<20)}" "$WORLD/bench"'
 echo "== failover"

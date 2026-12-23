@@ -27,11 +27,10 @@ Item {
         anchors.top: top.bottom; anchors.topMargin: Theme.gap; x: 6; width: parent.width - 20
         title: "Add a game"; icon: "plus"; subtitle: "Start the game first, then pick its program below, or type the program's name."
         property var programs: []
-        onVisibleChanged: if (visible) programs = Library.runningPrograms()
         Flow {
             width: parent.width; spacing: 8
             Field { id: newName; hint: "Name of the game"; width: 220 }
-            Pick { width: 250; model: add.programs; hint: "Running programs"; onPicked: (id) => { newExe.text = id; if (!newName.text.length) newName.text = id.replace(/\.exe$/i, "") } }
+            Pick { width: 250; model: add.programs; hint: "Running programs"; onOpening: add.programs = Library.runningPrograms(); onPicked: (id) => { newExe.text = id; if (!newName.text.length) newName.text = id.replace(/\.exe$/i, "") } }
             Field { id: newExe; hint: "Program, e.g. game.exe"; width: 220; onAccepted: save.clicked() }
             Btn { id: save; text: "Add"; icon: "check"; primary: true; onClicked: { const e = Library.addGame(newName.text, newExe.text); if (e.length) Store.say(e); else { Store.say(newName.text + " was added."); newName.text = ""; newExe.text = ""; page.adding = false } } }
         }

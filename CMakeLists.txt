@@ -13,7 +13,7 @@ option(CR_BUILD_TESTS "Build the tests" ON)
 
 include(GNUInstallDirs)
 find_package(Threads REQUIRED)
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Network Qml Quick)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core DBus Gui Network Qml Quick)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 add_compile_options(-Wall -Wextra -Wno-missing-field-initializers)
 
@@ -35,9 +35,9 @@ target_link_libraries(candyroute-bench PRIVATE cr_core)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 add_library(cr_app STATIC
-  src/app/library.cpp src/app/look.cpp src/app/optimizer.cpp src/app/painters.cpp src/app/servers.cpp src/app/shell.cpp src/app/store.cpp
-  src/app/library.h src/app/look.h src/app/optimizer.h src/app/painters.h src/app/servers.h src/app/shell.h src/app/store.h)
-target_link_libraries(cr_app PUBLIC cr_core Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick)
+  src/app/background.cpp src/app/library.cpp src/app/look.cpp src/app/optimizer.cpp src/app/painters.cpp src/app/servers.cpp src/app/shell.cpp src/app/store.cpp
+  src/app/background.h src/app/library.h src/app/look.h src/app/optimizer.h src/app/painters.h src/app/servers.h src/app/shell.h src/app/store.h)
+target_link_libraries(cr_app PUBLIC cr_core Qt6::Core Qt6::DBus Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick)
 target_compile_definitions(cr_app PUBLIC CR_VERSION="${PROJECT_VERSION}"
   CR_HELPER="${CMAKE_INSTALL_FULL_LIBDIR}/candyroute/candyroute-helper")
 add_executable(candyroute src/app/main.cpp resources.qrc)

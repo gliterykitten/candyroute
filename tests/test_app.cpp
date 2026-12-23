@@ -13,6 +13,7 @@
 #include <openssl/evp.h>
 #include <QQmlPropertyMap>
 
+#include "app/background.h"
 #include "app/library.h"
 #include "app/look.h"
 #include "app/optimizer.h"
@@ -304,6 +305,41 @@ class TestApp : public QObject {
     // what "wg pubkey" says
     const auto hex = [](const char* h) { return QByteArray::fromHex(h).toBase64().toStdString(); };
     QCOMPARE(cr::openKeyOf(hex("77076d0a7318a57d3c16c17251b26645df4c2f92ebc0992ac177fba51db92c2a")), hex("f8a9535a2d2ff605e8e144d54f4ef5c62313a2055dbb21fddd3fd9c299eb015d"));
+  }
+
+  // A login entry has to start exactly this file, whatever its name.
+  void atLogin() {
+    QCOMPARE(Background::autostartEntry("/a b/Candy.AppImage").split('\n').value(4), QByteArray("Exec=\"/a b/Candy.AppImage\" --tray"));
+    QCOMPARE(Background::autostartEntry("/50%/a$b").split('\n').value(4), QByteArray("Exec=\"/50%%/a\\\\$b\" --tray"));
+    Store s; Library l; Servers v(&s); Optimizer o(&s, &l, &v); Background b(&s, &l, &o);
+    QVERIFY(!b.atLogin() && b.loginHint().isEmpty());
+    b.setAtLogin(true); QVERIFY(b.atLogin());
+    QFile f(Background::autostartFile()); QVERIFY(f.open(QIODevice::ReadOnly)); QVERIFY(f.readAll().contains(QCoreApplication::applicationFilePath().toUtf8()));
+    // Hyprland needs a line of its own, until it is there
+    qputenv("XDG_CURRENT_DESKTOP", "Hyprland");
+    QVERIFY(b.loginHint().contains("hyprland.conf")); QVERIFY(b.loginLine().startsWith("exec-once = "));
+    const QString hypr = home_.path() + "/config/hypr"; QVERIFY(QDir().mkpath(hypr));
+    QFile c(hypr + "/hyprland.lua"); QVERIFY(c.open(QIODevice::WriteOnly)); c.write("-- empty\n"); c.close();
+    QVERIFY(b.loginHint().contains("hyprland.lua")); QVERIFY(b.loginLine().startsWith("hl.on("));
+    QVERIFY(c.open(QIODevice::Append)); c.write("-- " + b.loginLine().toUtf8() + "\n"); c.close(); QVERIFY(!b.loginHint().isEmpty());   // commented out
+    QVERIFY(c.open(QIODevice::Append)); c.write(b.loginLine().toUtf8() + "\n"); c.close(); QVERIFY(b.loginHint().isEmpty());
+    qunsetenv("XDG_CURRENT_DESKTOP");
+    b.setAtLogin(false); QVERIFY(!b.atLogin() && !QFile::exists(Background::autostartFile()));
+  }
+
+  void onlyOne() {
+    qputenv("XDG_RUNTIME_DIR", home_.path().toUtf8());
+    Single a; QVERIFY(a.first(false));
+    QByteArray token = "none"; a.onCall([&](const QByteArray& t) { token = t; });
+    qputenv("XDG_ACTIVATION_TOKEN", "abc");
+    bool second = true;
+    auto* t = QThread::create([&] { Single b; second = b.first(false); });
+    t->start(); QTRY_VERIFY(t->isFinished()); delete t;
+    QVERIFY(!second); QTRY_COMPARE(token, QByteArray("abc"));
+    { Single c; QVERIFY(!c.first(true)); }
+    a.letGo();
+    { Single d; QVERIFY(d.first(false)); }
+    qunsetenv("XDG_ACTIVATION_TOKEN");
   }
 
   void privacyChoices() {

@@ -12,8 +12,13 @@ Window {
     title: "CandyRoute"
     width: 1240; height: 800
     minimumWidth: 860; minimumHeight: 580
-    visible: true
+    visible: !Background.startHidden
     color: "transparent"
+    // Qt's own file window, used where the desktop doesn't bring one, in the same colours
+    palette {
+        window: Theme.t.panel; base: Theme.t.panel; alternateBase: Theme.t.panelHi; button: Theme.t.panelHi; light: Theme.t.panelHi; midlight: Theme.t.panelHi; mid: Theme.t.line; dark: Theme.t.panelHi
+        windowText: Theme.t.text; text: Theme.t.text; buttonText: Theme.t.text; placeholderText: Theme.t.textFaint; highlight: Theme.t.hot; highlightedText: Theme.t.onAccent
+    }
 
     readonly property var groups: [
         { title: "Play", items: [
@@ -62,11 +67,32 @@ Window {
                            if (win.visibility === Window.Windowed || max) Store.setPref("window", (max && old.length === 3 ? old[0] + "," + old[1] : win.width + "," + win.height) + "," + (max ? 1 : 0)) } }
     onWidthChanged: if (remember.ready) remember.restart()
     onHeightChanged: if (remember.ready) remember.restart()
-    onVisibilityChanged: if (remember.ready) remember.restart()
-    onClosing: (e) => { if (Optimizer.state === "active" && !ask.sure) { e.accepted = false; ask.visible = true } }
+    onVisibilityChanged: (now) => {
+        if (remember.ready) remember.restart()
+        if (now === Window.Maximized) wasMax = true; else if (now === Window.Windowed) wasMax = false
+        if (now === Window.Minimized && Background.seesMinimize && Store.prefs.minimizeToTray && Background.tray) { hide(); Background.sentAway() }
+    }
+    onClosing: (e) => {
+        e.accepted = false
+        if (Store.prefs.closeToTray && Background.tray) tuck()
+        else leave()
+    }
+    property bool wasMax: false
+    property point wasAt
+    function tuck() { wasMax = visibility === Window.Maximized; wasAt = Qt.point(x, y); hide(); Background.sentAway() }
+    function leave() { if (Optimizer.state === "active") ask.visible = true; else Background.leave() }
+    function show_() {
+        if (!visible || visibility === Window.Minimized) {
+            const put = !visible && Background.seesMinimize && !wasMax && (wasAt.x || wasAt.y)
+            if (wasMax) showMaximized(); else showNormal()
+            if (put) { x = wasAt.x; y = wasAt.y }
+        }
+        raise(); requestActivate()
+    }
+    Connections { target: Background; function onReveal() { win.show_() } function onPageWanted(id) { win.go(id) } }
 
     Shortcut { sequence: "Ctrl+F"; onActivated: { win.go("games"); find.input.forceActiveFocus() } }
-    Shortcut { sequences: [StandardKey.Quit]; onActivated: win.close() }
+    Shortcut { sequences: [StandardKey.Quit]; onActivated: win.leave() }
     Shortcut { sequences: [StandardKey.Undo]; enabled: win.customizing && !(win.activeFocusItem instanceof TextInput); onActivated: Look.undo() }
     Shortcut { sequences: [StandardKey.Redo]; enabled: win.customizing && !(win.activeFocusItem instanceof TextInput); onActivated: Look.redo() }
 
@@ -219,7 +245,7 @@ Window {
             }
         }
     }
-    Connections { target: loader.item; ignoreUnknownSignals: true; function onGo(id) { win.go(id) } }
+    Connections { target: loader.item; ignoreUnknownSignals: true; function onGo(id) { win.go(id) } function onLeave() { win.leave() } }
 
     FrameItem {
         visible: Theme.t.windowFrame && Theme.t.frame !== "none"
@@ -245,18 +271,17 @@ Window {
     }
     Rectangle {
         id: ask
-        property bool sure: false
         anchors.fill: parent; visible: false; z: 960
         color: Theme.alpha(Theme.t.shadow, 0.35)
         MouseArea { anchors.fill: parent; hoverEnabled: true; onWheel: (w) => w.accepted = true }
         Card {
             anchors.centerIn: parent; width: 400; main: true
-            title: "Close CandyRoute?"; icon: "bolt"
+            title: "Exit CandyRoute?"; icon: "bolt"
             T { width: parent.width; wrapMode: Text.WordWrap; text: "Optimizing stops, and your game goes back to the normal connection. In the middle of a match that can disconnect you." }
             Row {
                 anchors.right: parent.right; spacing: 8
                 Btn { text: "Keep playing"; primary: true; onClicked: ask.visible = false }
-                Btn { text: "Close"; onClicked: { ask.sure = true; win.close() } }
+                Btn { text: "Exit"; onClicked: { ask.visible = false; Background.leave() } }
             }
         }
     }
