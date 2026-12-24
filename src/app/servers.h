@@ -27,6 +27,7 @@ class Servers : public QObject {
   Q_PROPERTY(int hidden READ hidden NOTIFY changed)              // on the signed list, but they didn't
   Q_PROPERTY(bool checking READ checking NOTIFY changed)
   Q_PROPERTY(QVariantList countries READ countries NOTIFY changed)
+  Q_PROPERTY(QVariantList areas READ areas NOTIFY changed)       // parts of the world with a server that proved itself: {id, text}
   Q_PROPERTY(QString best READ best NOTIFY changed)              // the recommended one, "" if none answers
   Q_PROPERTY(QString validUntil READ validUntil NOTIFY changed)
   Q_PROPERTY(bool needsPass READ needsPass NOTIFY changed)
@@ -57,7 +58,13 @@ class Servers : public QObject {
   int hidden() const;
   bool checking() const;
   QVariantList countries() const;
+  QVariantList areas() const;
   QString best() const;
+  /// Where to look for servers: "auto" for everywhere, or an area. A country or a server you chose goes first.
+  void setArea(const QString& a) { if (area_ != a) { area_ = a; emit changed(); } }
+  static QString areaOf(const QString& country);
+  struct Scan { int asked = 0, answered = 0; };
+  Scan scan() const;                                             // of those the settings allow
   QString validUntil() const;
   bool needsPass() const { return access_ == "pass"; }
   QVariantMap pass() const;
@@ -103,7 +110,7 @@ class Servers : public QObject {
   QStringList urls_;
   QByteArray key_;
   QSslCertificate listCert_;                                     // for a list on a server with a certificate of its own
-  QString state_ = "none", problem_, access_, contact_, pass_;
+  QString state_ = "none", area_ = "EU", problem_, access_, contact_, pass_;
   qint64 serial_ = 0;
   QDateTime expires_, fetched_;
   std::vector<Server> servers_;

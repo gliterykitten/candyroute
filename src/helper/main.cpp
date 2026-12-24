@@ -15,6 +15,7 @@
 // computer changes its path. A connection keeps the route it started on.
 // The kernel ties a socket to the cgroup it was opened in, so UDP sockets that
 // the game had before are recognised by their ports instead.
+// After the start it gives up every root power that this doesn't need.
 // Whoever runs the other end of a tunnel can answer the game and nothing else:
 // connections from there to this computer, or through it, are refused.
 //
@@ -26,13 +27,18 @@
 //   move <slot>             the same, and open connections are moved too
 //   dns <address|->         the game's own name lookups go through its tunnel to this resolver
 //   wifi <device>           no Wi-Fi power saving until the end
-//   flows                   what the game talks to: "flow ip proto port slot packets"
+//   strict <on|off>         the game has no way around its route: no IPv6, and nothing if the route is gone
+//   verify <slot>           ok only if the route really works for the game's packets right now
+//   reset                   everything back as it was, ready for another game
+//   flows                   what the game talks to: "flow ip proto port slot packets",
+//                           and what answered through a route: "back ip proto port slot packets"
 //   quit
 // Every command is answered by "ok <command>" or "err <command> <why>".
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/capability.h>
 #include <linux/netfilter/nfnetlink.h>
 #include <linux/netfilter/nfnetlink_conntrack.h>
 #include <linux/netlink.h>
@@ -40,14 +46,17 @@
 #include <poll.h>
 #include <signal.h>
 #include <sys/file.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -160,6 +169,9 @@ class Router {
     }
     unlink(kJournal);
     slot_ = 0;
+    strict_ = false;
+    dns_.clear();
+    lines_.clear();
     first_ = false;
   }
 
@@ -188,6 +200,7 @@ class Router {
       spit("/proc/sys/net/ipv4/conf/" + dev + "/rp_filter", "2");
       if (!dns_.empty()) local(s);
       must({"ip", "-4", "route", "add", "default", "dev", dev, "table", table(s)});
+      if (strict_) deadEnd(s);
       must({"ip", "-4", "rule", "add", "pref", "5170", "fwmark", mark(s), "table", table(s)});
     } catch (...) { drop(s); throw; }
   }
@@ -204,6 +217,8 @@ class Router {
       if (a[3] != "-") { r.push_back("via"); r.push_back(a[3]); }
       for (const auto& x : {std::string("dev"), a[2], std::string("table"), table(s)}) r.push_back(x);
       must(r);
+      lines_[s] = a[2];
+      if (strict_) deadEnd(s);
       must({"ip", "-4", "rule", "add", "pref", "5170", "fwmark", mark(s), "table", table(s)});
       // strict reverse-path checks would drop the answers; loose ones don't
       const std::string rp = "/proc/sys/net/ipv4/conf/" + a[2] + "/rp_filter", was = slurp(rp).substr(0, 1);
@@ -219,6 +234,7 @@ class Router {
     if (used_.count(s)) run({"ip", "-4", "route", "flush", "table", table(s)});
     if (device(ifName(s))) run({"ip", "link", "del", ifName(s)});
     used_.erase(s);
+    lines_.erase(s);
   }
 
   void game(const Args& a) {
@@ -267,6 +283,34 @@ class Router {
     if (nft_) rules();
   }
 
+  void strict(const std::string& on) {
+    if (on != "on" && on != "off") throw Fail{"on or off"};
+    strict_ = on == "on";
+    for (const int s : used_) if (strict_) deadEnd(s); else run({"ip", "-4", "route", "del", "unreachable", "default", "table", table(s), "metric", kLast});
+    if (nft_) rules();
+  }
+
+  // Nothing here is taken for granted: the tunnel's other end has answered, the
+  // game's rules are in place and the kernel sends such a packet into the route.
+  void verify(int s) {
+    if (!used_.count(s)) throw Fail{"it is not set up"};
+    const std::string dev = lines_.count(s) ? lines_[s] : ifName(s);
+    if (!device(dev)) throw Fail{"its network device is gone"};
+    if (!lines_.count(s)) {
+      const std::string said = run({"wg", "show", dev, "latest-handshakes"}).out;
+      const auto tab = said.rfind('\t');
+      const long long at = tab == std::string::npos ? 0 : std::atoll(said.c_str() + tab + 1);
+      if (at <= 0) throw Fail{"its server has not answered yet"};
+      if (std::time(nullptr) - at > 200) throw Fail{"its server stopped answering"};   // a tunnel in use shakes hands every two minutes
+    }
+    prepare();
+    const std::string to = run({"ip", "-4", "route", "get", "9.9.9.9", "mark", mark(s)}).out;
+    if ((" " + to + " ").find(" dev " + dev + " ") == std::string::npos) throw Fail{"packets would not take it"};
+    if (!exists(cgroup() + "/cgroup.procs")) throw Fail{"the game's group is gone"};
+    const Result out = run({"nft", "list", "chain", "inet", "candyroute", "out"}), game = run({"nft", "list", "chain", "inet", "candyroute", "game"});
+    if (out.code || game.code || out.out.find("goto game") == std::string::npos || game.out.find("meta mark set ct mark") == std::string::npos) throw Fail{"the game's rules are gone"};
+  }
+
   void wifi(const std::string& dev) {
     if (!cr::validIfName(dev) || !device(dev)) throw Fail{"no such network device"};
     const Result r = run({"iw", "dev", dev, "get", "power_save"});
@@ -279,12 +323,27 @@ class Router {
   void flows() {
     if (!nft_) return;
     ports();
-    const std::string text = run({"nft", "-n", "list", "set", "inet", "candyroute", "via"}).out;
     static const std::regex one(R"((\d+\.\d+\.\d+\.\d+) \. (\w+) \. (\d+) \. (0x[0-9a-f]+)[^,}]*?packets (\d+))");
-    for (std::sregex_iterator it(text.begin(), text.end(), one), end; it != end; ++it) {
-      const std::string p = (*it)[2] == "17" ? "udp" : (*it)[2] == "6" ? "tcp" : (*it)[2].str();
-      std::printf("flow %s %s %s %lu %s\n", (*it)[1].str().c_str(), p.c_str(), (*it)[3].str().c_str(), std::stoul((*it)[4].str(), nullptr, 16) - kMark, (*it)[5].str().c_str());
+    for (const auto& [set, word] : {std::pair{"via", "flow"}, {"back", "back"}}) {
+      const std::string text = run({"nft", "-n", "list", "set", "inet", "candyroute", set}).out;
+      for (std::sregex_iterator it(text.begin(), text.end(), one), end; it != end; ++it) {
+        const std::string p = (*it)[2] == "17" ? "udp" : (*it)[2] == "6" ? "tcp" : (*it)[2].str();
+        std::printf("%s %s %s %s %lu %s\n", word, (*it)[1].str().c_str(), p.c_str(), (*it)[3].str().c_str(), std::stoul((*it)[4].str(), nullptr, 16) - kMark, (*it)[5].str().c_str());
+      }
     }
+  }
+
+  // Root can do everything; from here on this can only do network settings,
+  // look at the game's processes and move them. Neither it nor what it runs can get more.
+  static void giveUp() {
+    const uint64_t keep = 1ULL << CAP_NET_ADMIN | 1ULL << CAP_NET_RAW | 1ULL << CAP_DAC_OVERRIDE | 1ULL << CAP_SYS_PTRACE;
+    prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+    for (int c = 0; c < 64; ++c) if (!(keep >> c & 1)) prctl(PR_CAPBSET_DROP, c, 0, 0, 0);
+    __user_cap_header_struct h{_LINUX_CAPABILITY_VERSION_3, 0};
+    __user_cap_data_struct d[2]{};
+    if (syscall(SYS_capget, &h, d) != 0) return;
+    for (int i = 0; i < 2; ++i) { const auto k = uint32_t(keep >> (32 * i)); d[i].permitted &= k; d[i].effective &= k; d[i].inheritable = 0; }
+    syscall(SYS_capset, &h, d);
   }
 
   static int num(const std::string& s, int lo, int hi) {
@@ -296,7 +355,11 @@ class Router {
   static int slot(const std::string& s) { return num(s, 1, kSlots); }
   static void need(const Args& a, size_t n) { if (a.size() != n) throw Fail{"wrong number of values"}; }
 
+  static constexpr const char* kLast = "4000000";
+
  private:
+  // Behind the route's own way there is none, should its device vanish.
+  static void deadEnd(int s) { run({"ip", "-4", "route", "replace", "unreachable", "default", "table", table(s), "metric", kLast}); }
   std::string cgroup() const { return cgroupRoot_ + "/candyroute"; }
   void journal(const std::string& line) {
     std::ofstream f(kJournal, std::ios::app);
@@ -363,7 +426,9 @@ class Router {
          "table inet candyroute {\n"
          " set seen { type ipv4_addr . inet_proto . inet_service; flags dynamic,timeout; timeout 30s; size 4096; }\n"
          " set via { type ipv4_addr . inet_proto . inet_service . mark; flags dynamic,timeout; timeout 30s; size 4096; counter; }\n"
+         " set back { type ipv4_addr . inet_proto . inet_service . mark; flags dynamic,timeout; timeout 30s; size 4096; counter; }\n"
          " set old { type inet_service; }\n"
+         " chain in { type filter hook input priority mangle; policy accept; ct mark " + mark(1) + "-" + mark(kSlots) + " meta l4proto { tcp, udp } update @back { ip saddr . meta l4proto . th sport . ct mark }; }\n"
          " chain game { }\n"
          " chain dns { type nat hook output priority -100; policy accept; }\n"
          " chain out { type route hook output priority mangle; policy accept; socket cgroupv2 level 1 \"" + path + "\" goto game; udp sport @old goto game; }\n"
@@ -379,7 +444,8 @@ class Router {
     must({"nft", "-f", "-"},
          "flush chain inet candyroute game\nflush chain inet candyroute dns\n" +
          std::string(dns_.empty() ? "" : "table inet candyroute { chain dns { ct mark " + marks + " meta l4proto { tcp, udp } th dport 53 dnat ip to " + dns_ + "\n}\n}\n") +
-         "table inet candyroute { chain game {\n"
+         "table inet candyroute { chain game {\n" +
+         std::string(strict_ && slot_ ? " meta nfproto ipv6 ip6 daddr 2000::/3 reject\n" : "") +      // the game then tries IPv4
          " meta nfproto != ipv4 return\n" +
          std::string(ask ? " meta l4proto { tcp, udp } th dport 53 ct state new ct mark 0 ct mark set " + mark(slot_) + "\n" : "") +
          std::string(dns_.empty() ? "" : " meta l4proto { tcp, udp } th dport 53 ct mark " + marks + " meta mark set ct mark return\n") +
@@ -422,7 +488,8 @@ class Router {
   int uid_ = -1;
   int slot_ = 0;
   std::string dns_;
-  bool nft_ = false, first_ = true;
+  bool nft_ = false, first_ = true, strict_ = false;
+  std::map<int, std::string> lines_;           // slot -> the device of another internet connection
   std::set<int> used_;
   std::set<unsigned> old_;                     // ports in the set "old"
   std::map<std::string, std::string> homes_;   // pid -> the cgroup it came from
@@ -445,12 +512,15 @@ bool handle(Router& r, const std::string& line) {
     else if (c == "game") r.game(a);
     else if (c == "route" || c == "move") { Router::need(a, 2); r.route(Router::num(a[1], 0, kSlots), c == "move"); }
     else if (c == "dns") { Router::need(a, 2); r.dns(a[1]); }
+    else if (c == "strict") { Router::need(a, 2); r.strict(a[1]); }
+    else if (c == "verify") { Router::need(a, 2); r.verify(Router::slot(a[1])); }
+    else if (c == "reset") { r.clean(); }
     else if (c == "wifi") { Router::need(a, 2); r.wifi(a[1]); }
     else if (c == "flows") r.flows();
     else throw Fail{"unknown command"};
     std::printf("ok %s\n", line.substr(0, c == "wg" ? line.find(' ', 3) : line.size()).c_str());   // never echo a key
   } catch (const Fail& f) {
-    std::printf("err %s %s\n", c == "wg" || c == "uplink" ? (c + " " + (a.size() > 1 ? a[1] : "?")).c_str() : c.c_str(), f.why.c_str());
+    std::printf("err %s %s\n", c == "wg" || c == "uplink" || c == "verify" ? (c + " " + (a.size() > 1 ? a[1] : "?")).c_str() : c.c_str(), f.why.c_str());
   }
   std::fflush(stdout);
   return true;
@@ -468,6 +538,7 @@ int main(int argc, char** argv) {
   if (pipe2(gSignal, O_CLOEXEC | O_NONBLOCK)) return 1;
   for (const int s : {SIGTERM, SIGINT, SIGHUP}) signal(s, [](int) { [[maybe_unused]] auto n = write(gSignal[1], "x", 1); });
 
+  Router::giveUp();
   Router r;
   r.clean();
   if (argc > 1 && std::strcmp(argv[1], "--clean") == 0) return 0;

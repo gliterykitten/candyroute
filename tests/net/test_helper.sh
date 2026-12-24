@@ -21,7 +21,7 @@ say() { : > "$WORLD/out"; echo "$*" >&3; for _ in $(seq 80); do grep -qE '^(ok|e
 last() { sleep "${1:-1.6}"; tail -n1 "$WORLD/game"; }
 
 mkfifo "$WORLD/gin"
-exec_ns cr-pc python3 "$HERE/game.py" client < "$WORLD/gin" > "$WORLD/game" 2> "$WORLD/refused" 3>&- & GAME=$!
+exec_ns cr-pc setpriv --reuid 65534 --clear-groups python3 "$HERE/game.py" client < "$WORLD/gin" > "$WORLD/game" 2> "$WORLD/refused" 3>&- & GAME=$!
 exec 5> "$WORLD/gin"
 key() { awk -F' = ' -v k="$1" '$1==k{print $2}' "$WORLD/relay.conf"; }
 WG="wg 1 $(key PrivateKey) 10.77.0.2 $(key PublicKey) - 198.51.100.5 51820 25 0"
@@ -31,6 +31,9 @@ start_helper
 check "tunnel comes up"                  '[ "$(say $WG)" = "ok wg 1" ]'
 check "game is adopted"                  '[ "$(say game $GAME)" = "ok game $GAME" ]'
 check "game starts on the normal route"  'last | grep -q "192.0.2.2="'
+check "a route is verified, not assumed"  'in_ns cr-pc ping -c 2 -i 0.3 -W 1 -I candyroute1 10.77.0.1 >/dev/null; [ "$(say verify 1)" = "ok verify 1" ]'
+check "one that isn't there is not"       'say verify 2 | grep -q "^err verify 2 it is not set up"'
+check "few root powers are left"          '[ "$(awk "/^CapEff/{print \$2}" /proc/$HELPER/status)" = "$(printf %016x $((1<<12 | 1<<13 | 1<<1 | 1<<19)))" ] && grep -q "NoNewPrivs:.1" /proc/$HELPER/status'
 check "route 1 accepted"                 '[ "$(say route 1)" = "ok route 1" ]'
 check "an open match is not interrupted" 'l=$(last); echo "$l" | grep -q "192.0.2.2=" && ! echo "$l" | grep -q "10.9.0.1"'
 check "though it is recognised"          'say flows | grep -qE "^flow 203.0.113.10 udp 27015 0 [0-9]+"'
@@ -45,6 +48,7 @@ for i in range(9):
     except OSError: pass")" = "192.0.2.2" ]'
 check "the game server is discovered"    'say flows | grep -qE "^flow 203.0.113.10 udp 27015 1 [0-9]+"'
 in_ns cr-pc "$BUILD/candyroute-bench" 203.0.113.10 --via candyroute1 --seconds 6 --rate 10 | tee "$WORLD/bench" | sed 's/^/        /'
+check "its answers are counted"           'say flows | grep -qE "^back 203.0.113.10 udp 27015 1 [1-9]"'
 check "the relay measures faster"        'awk "/^direct/{d=\$2} /^candyroute1/{r=\$2} END{exit !(d>55 && r>0 && r<20)}" "$WORLD/bench"'
 echo "== failover"
 check "move back also moves open matches" '[ "$(say move 0)" = "ok move 0" ] && last | grep -q "192.0.2.2="'
@@ -92,6 +96,21 @@ check "lookups through the route"         '[ "$(say dns 203.0.113.10)" = "ok dns
 check "other programs keep their DNS"     '[ "$(echo 127.0.0.53 | in_ns cr-pc python3 -I -c "$ASK")" = local ]'
 check "on the normal route, normal DNS"   'say route 0 >/dev/null; [ "$(look 127.0.0.53)" = local ]'
 exec 6>&-; say dns - >/dev/null; say drop 1 >/dev/null
+echo "== strict"
+say $WG >/dev/null; say strict on >/dev/null; say route 1 >/dev/null; say move 1 >/dev/null
+check "the game goes through the relay"   'last | grep -q "10.9.0.1="'
+ip -n cr-pc link del candyroute1
+check "without it, nothing leaks"         'last 2.2 | grep -q silence'
+check "and that is noticed"               'say verify 1 | grep -q "^err verify 1 its network device is gone"'
+say strict off >/dev/null; say move 0 >/dev/null; : > "$WORLD/refused"
+check "until it may again"                'last | grep -q "192.0.2.2="'
+say $WG >/dev/null; say route 1 >/dev/null; in_ns cr-relay wg set crrelay peer "$(echo "$PC_KEY" | wg pubkey)" remove
+check "a relay that shut us out isn't verified" 'say drop 1 >/dev/null; say $WG >/dev/null; in_ns cr-pc ping -c 1 -W 1 -I candyroute1 10.77.0.1 >/dev/null; say verify 1 | grep -q "has not answered yet"'
+in_ns cr-relay wg set crrelay peer "$(echo "$PC_KEY" | wg pubkey)" allowed-ips 10.77.0.2/32
+echo "== another game"
+check "reset"                             '[ "$(say reset)" = "ok reset" ]'; state > "$WORLD/after"
+check "leaves nothing"                    'diff "$WORLD/before" "$WORLD/after"'
+check "and it works again"                '[ "$(say $WG)" = "ok wg 1" ] && [ "$(say game $GAME)" = "ok game $GAME" ] && [ "$(say route 1)" = "ok route 1" ]; echo new >&5; last | grep -q "10.9.0.1="'
 echo "== refusals"
 check "bad key refused"                  'say wg 2 nope 10.0.0.1 x - 1.1.1.1 1 1 0 | grep -q "^err wg 2 bad tunnel"'
 check "unknown route refused"            'say route 7 | grep -q "^err route"'

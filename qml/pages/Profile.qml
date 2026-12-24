@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
+import QtQuick.Window
 import CandyRoute 1.0
 import ".."
 import "../controls"
@@ -7,7 +8,7 @@ import "../controls"
 Page {
     id: page
     signal go(string id)
-    readonly property string gameId: Store.prefs.game
+    readonly property string gameId: (Window.window && Window.window.profileOf) || Store.prefs.game
     readonly property var game: { Library.games; return Library.game(gameId) }
     readonly property var p: { Library.games; return Library.profile(gameId) }
     readonly property bool has: game.name !== undefined
@@ -35,14 +36,15 @@ Page {
                 anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; spacing: 8
                 Btn { icon: page.game.favorite ? "heart-full" : "heart"; tip: "Favourite"; onClicked: page.put("favorite", !page.game.favorite) }
                 Btn { visible: !!page.game.custom; icon: "trash"; tip: "Remove from CandyRoute"; onClicked: { Library.removeGame(page.gameId); page.go("games") } }
-                Btn { text: "Optimize"; icon: "bolt"; primary: true; enabled: Optimizer.state === "idle"; onClicked: { Optimizer.start(page.gameId); page.go("dashboard") } }
+                Btn { text: Store.prefs.autoRoute ? "Use this game" : "Optimize"; icon: "bolt"; primary: true; enabled: Optimizer.state === "idle" || Store.prefs.autoRoute && page.gameId !== Optimizer.game
+                      onClicked: { if (!Optimizer.select(page.gameId)) return; if (Optimizer.state === "idle") Optimizer.start(page.gameId); page.go("dashboard") } }
             }
         }
     }
     Card {
         visible: page.has; width: parent.width; title: "What to measure"; icon: "globe"
         subtitle: "Until the game is in a match, CandyRoute needs a place to measure to."
-        Opt { title: "Your server region"; text: "A large data centre in that city stands in for the game server."
+        Opt { title: "City to measure to"; text: "A large data centre in that city stands in for the game server."
               Pick { model: [{ id: "", text: "Default (" + Library.regions.filter(r => r.id === Store.prefs.region).map(r => r.text)[0] + ")" }].concat(Library.regions); current: page.p.region; onPicked: (id) => page.put("region", id) } }
         Opt { title: "Exact server address"; text: "If you know it, for example a community server. It is then used for everything."
               Field { text: page.p.server; hint: "Name or IP address"; onAccepted: page.put("server", text.trim()); input.onActiveFocusChanged: if (!input.activeFocus) page.put("server", text.trim()) } }
@@ -53,6 +55,8 @@ Page {
     }
     Card {
         visible: page.has; width: parent.width; title: "Route"; icon: "route"
+        Opt { title: "Relay region"; text: "Where CandyRoute's servers for this game should be. Your own relays always take part."
+              Pick { model: [{ id: "", text: "Default (" + (Servers.areas.filter(a => a.id === Store.prefs.relayArea)[0] || { text: Store.prefs.relayArea }).text + ")" }].concat(Servers.areas); current: page.p.area; onPicked: (id) => page.put("area", id) } }
         Opt { title: "Which route"; text: "Direct keeps the normal connection and only watches it."
               Segs { model: [{ id: "auto", text: "Best measured" }, { id: "direct", text: "Always direct" }]; current: page.p.route; onPicked: (id) => page.put("route", id) } }
         Opt { last: true; title: "Switch while playing"; text: "Moves new connections to a route that stays clearly better. An open match keeps its route, unless that route fails."

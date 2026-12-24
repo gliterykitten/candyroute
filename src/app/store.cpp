@@ -20,7 +20,8 @@ namespace {
 const QVariantMap kDefaults = {
     {"page", "dashboard"}, {"game", ""}, {"window", ""}, {"uiSize", 100}, {"region", "eu-central-1"},
     {"compareSec", 10}, {"probeRate", 1}, {"autoSwitch", true}, {"minGainMs", 5}, {"minGainPct", 8},
-    {"holdSec", 15}, {"cooldownSec", 60}, {"useLines", true}, {"wifiPower", true}, {"autoStart", false}, {"stopOnExit", true},
+    {"holdSec", 15}, {"cooldownSec", 60}, {"useLines", true}, {"wifiPower", true}, {"autoStart", false},
+    {"autoRoute", true}, {"relayArea", "EU"}, {"stopOnExit", true}, {"afterGame", "keep"}, {"strict", false},
     {"closeToTray", true}, {"minimizeToTray", true}, {"trayTold", false},
     {"servers", "auto"}, {"serverAlways", false}, {"serverCheck", "start"}, {"gameDns", "system"}, {"history", true},
     {"folded", ""}, {"sliderBubble", true}, {"wheelStep", "normal"}, {"fineFactor", 5}, {"doubleClickReset", true}};
@@ -43,6 +44,8 @@ QVariant checked(const QString& key, const QVariant& v) {
   if (key == "wheelStep" && !QStringList{"fine", "normal", "coarse"}.contains(v.toString())) return {};
   if (key == "serverCheck" && !QStringList{"start", "manual"}.contains(v.toString())) return {};
   if (key == "gameDns" && !QStringList{"system", "route"}.contains(v.toString())) return {};
+  if (key == "afterGame" && !QStringList{"keep", "stop"}.contains(v.toString())) return {};
+  if (key == "relayArea" && !QStringList{"auto", "EU", "NA", "SA", "AS", "OC", "ME", "AF"}.contains(v.toString())) return {};
   if (key == "servers") { static const QRegularExpression ok("^(auto|off|country:[A-Z]{2}|server:[a-z0-9-]{1,32})$"); if (!ok.match(v.toString()).hasMatch()) return {}; }
   return v.toString().left(200);
 }

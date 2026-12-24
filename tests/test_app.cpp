@@ -360,8 +360,75 @@ class TestApp : public QObject {
     s.clearLog(); QVERIFY(!QFile::exists(log) && !QFile::exists(log + ".1") && s.log().isEmpty());
   }
 
+  // Each launcher leaves its own marks. They must lead to the right game, all of its processes, and nothing else.
+  void launchers() {
+    const QString home = home_.path(), apps = home + "/.local/share/Steam/steamapps";
+    const auto write = [&](const QString& path, const QByteArray& text) { QDir().mkpath(QFileInfo(path).path()); QFile f(path); QVERIFY(f.open(QIODevice::WriteOnly)); f.write(text); };
+    write(apps + "/appmanifest_77.acf", "\"AppState\"\n{\n\t\"appid\"\t\t\"77\"\n\t\"name\"\t\t\"Tiny Arena\"\n\t\"installdir\"\t\t\"Tiny Arena\"\n}\n");
+    write(home + "/config/heroic/legendaryConfig/legendary/installed.json", "{\"Sugar\": {\"title\": \"Rocket League®\", \"install_path\": \"/games/rl\"}, \"Plum\": {\"title\": \"Plum Quest\", \"install_path\": \"/games/plum\"}}");
+    write(home + "/config/heroic/gog_store/installed.json", "{\"installed\": [{\"appName\": \"1207\", \"install_path\": \"/games/Old Duel\", \"is_dlc\": false}]}");
+    write(home + "/config/lutris/games/candy-duel-1700000000.yml", "game:\n  exe: /games/duel/drive_c/Duel/duel.exe\n  prefix: /games/duel\n");
+    Library l;
+    QCOMPARE(l.game("rocket-league")["from"].toString(), QString("Epic, in Heroic"));      // the one on the list, not a second one
+    QVERIFY(l.game("heroic-Sugar").isEmpty());
+    QCOMPARE(l.game("heroic-Plum")["name"].toString(), QString("Plum Quest"));
+    QCOMPARE(l.game("heroic-1207")["name"].toString(), QString("Old Duel"));
+    QCOMPARE(l.game("lutris-candy-duel")["name"].toString(), QString("Candy Duel"));
+
+    struct Case { const char* env; const char* args; QString game; };
+    for (const Case& c : {Case{"SteamAppId=77", "-c 'exec -a anything sleep 30'", "steam-77"}, {"A=1", "-c 'exec -a reaper sleep 30' x SteamLaunch AppId=77", ""}, {"HEROIC_APP_NAME=Plum", "-c 'exec -a x sleep 30'", "heroic-Plum"},
+                          {"LUTRIS_GAME_UUID=1 GAME_NAME='Candy Duel'", "-c 'exec -a x sleep 30'", "lutris-candy-duel"}, {"A=1", "-c 'exec -a /games/duel/drive_c/Duel/duel.exe sleep 30'", "lutris-candy-duel"}, {"WINEPREFIX=/games/duel", "-c \"exec -a 'C:\\\\Duel\\\\duel.exe' sleep 30\"", "lutris-candy-duel"},
+                          {"A=1", "-c \"exec -a 'Z:\\\\games\\\\plum\\\\bin\\\\p.exe' sleep 30\"", "heroic-Plum"}, {"GAME_NAME='Candy Duel'", "-c 'exec -a x sleep 30'", ""}, {"SteamAppId=78", "-c 'exec -a RocketLeague.exe sleep 30'", ""},
+                          {"SteamAppId=77", "-c 'exec -a steamwebhelper sleep 30'", ""}, {"A=1", "-c 'exec -a /games/plumtree/x sleep 30'", ""}}) {
+      QProcess p;
+      p.start("/bin/sh", {"-c", QString("exec env %1 /bin/bash %2").arg(c.env, c.args)});
+      QVERIFY(p.waitForStarted()); QTest::qWait(150);
+      QString found;
+      for (const char* id : {"steam-77", "heroic-Plum", "lutris-candy-duel", "heroic-1207"}) if (!l.pids(id).empty()) found += id;
+      p.kill(); p.waitForFinished();
+      QVERIFY2(found == c.game, qPrintable(QString("%1 %2 is %3").arg(c.env, c.args, found)));
+    }
+  }
+
+  // Until something is connected and proven, nothing may say so.
+  void selecting() {
+    Store s; Library l;
+    for (const auto& r : s.relays()) s.removeRelay(r.toMap()["id"].toString());
+    s.setPref("game", ""); s.setPref("compareSec", 5); s.setPref("useLines", false); s.setPref("wifiPower", false);
+    for (const char* id : {"cs2", "dota2"}) for (const auto& [k, v] : QVariantMap{{"server", "127.0.0.1"}, {"method", "tcp"}, {"port", 9}}.asKeyValueRange()) l.setProfile(id, k, v);
+    Servers v(&s); Optimizer o(&s, &l, &v);
+    QStringList seen;
+    connect(&o, &Optimizer::stateChanged, this, [&] { seen << o.phase(); });
+    QCOMPARE(o.phase(), QString("selecting"));
+    QCOMPARE(o.area(), QString("EU"));
+    QVERIFY(!o.select("no-such-game"));
+    QVERIFY(o.select("cs2"));
+    QCOMPARE(s.prefs()["game"].toString(), QString("cs2"));
+    QVERIFY(o.select("dota2"));                                            // changed at once, while the first is still measured
+    QTRY_COMPARE_WITH_TIMEOUT(o.phase(), QString("none"), 15000);
+    QCOMPARE(o.game(), QString("dota2"));
+    for (const char* p : {"ready", "waiting", "optimized", "preparing"}) QVERIFY(!seen.contains(p));
+    QVERIFY(o.relay().isEmpty() && o.step() == 0);
+    o.setArea("AS"); QCOMPARE(l.profile("dota2")["area"].toString(), QString("AS")); QCOMPARE(o.area(), QString("AS"));
+    o.setArea("EU"); QCOMPARE(l.profile("dota2")["area"].toString(), QString());
+    o.stop();
+    QCOMPARE(o.phase(), QString("disconnected"));
+    s.setPref("autoRoute", false);
+    QVERIFY(o.select("cs2")); QCOMPARE(o.state(), QString("idle"));        // the old way: only chosen
+    s.setPref("autoRoute", true); s.setPref("relayArea", "Mars"); QCOMPARE(s.prefs()["relayArea"].toString(), QString("EU"));
+    for (const auto& [c, a] : {std::pair{"DE", "EU"}, {"GB", "EU"}, {"PL", "EU"}, {"US", "NA"}, {"BR", "SA"}, {"AE", "ME"}, {"JP", "AS"}, {"AU", "OC"}, {"ZA", "AF"}}) QCOMPARE(Servers::areaOf(c), QString(a));
+  }
+
   void nothingAnswers() {
     Store s; Library l;
+    { // a picked game waits for the internet to come back
+      l.setProfile("dota2", "server", "no-such-host.invalid");
+      Servers v(&s); Optimizer o(&s, &l, &v);
+      QVERIFY(o.select("dota2"));
+      QTRY_COMPARE_WITH_TIMEOUT(o.phase(), QString("reconnecting"), 15000);
+      o.stop(); QCOMPARE(o.state(), QString("idle"));
+    }
+    s.setPref("autoRoute", false);
     l.setProfile("cs2", "server", "no-such-host.invalid");
     Servers v(&s); Optimizer o(&s, &l, &v);
     o.start("cs2");

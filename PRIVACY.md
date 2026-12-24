@@ -8,7 +8,7 @@ Settings, games, relays and looks are in `~/.config/candyroute`. The history of 
 
 ## What goes through a server
 
-Only the game you optimize, only while CandyRoute is active, and only its IPv4 connections. Everything else on your computer keeps its normal way.
+Only the game you picked, only while CandyRoute is connected, and only its IPv4 connections. Programs in the same Wine prefix share its connection. Everything else on your computer keeps its normal way.
 
 ## What CandyRoute's servers handle
 
@@ -27,6 +27,7 @@ The server's hosting provider can see that your address exchanges encrypted pack
 ## Who else is contacted
 
 - GitHub, for the signed server list.
+- CandyRoute's servers in the region you chose, to measure them, once they exist, and the relays you added.
 - Amazon data centres, to measure ping until your game's server is known.
 - Your game's server, to measure ping.
 - Quad9, only if you send your game's name lookups through the route.

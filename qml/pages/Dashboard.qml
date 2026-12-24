@@ -2,6 +2,7 @@
 // The selected game, its connection, and Optimize. Customize > Layout picks
 // the arrangement and which cards are here.
 import QtQuick
+import QtQuick.Window
 import CandyRoute 1.0
 import ".."
 import "../controls"
@@ -14,14 +15,18 @@ Page {
     readonly property bool chosen: game.name !== undefined
     readonly property bool busy: Optimizer.state !== "idle"
     readonly property bool active: Optimizer.state === "active"
+    readonly property bool auto: Store.prefs.autoRoute
     readonly property var used: { for (const r of Optimizer.routes) if (r.used) return r; for (const r of Optimizer.routes) if (r.slot === 0) return r; return {} }
     readonly property string mode: Theme.t.dashboard
     readonly property bool wide: columns(424) >= 2
+
+    function profile() { if (Window.window && Window.window.profileOf !== undefined) Window.window.profileOf = ""; page.go("profile") }
 
     component Go: Rectangle {      // the big button
         id: go
         property int size: 132
         readonly property bool ready: page.chosen || page.busy
+        readonly property string word: ({ idle: page.auto ? "Connect" : "Optimize", active: page.auto ? "Disconnect" : "Stop", stopping: "Restoring" })[Optimizer.state] || "Cancel"
         width: size; height: size; radius: size / 2
         color: Theme.t.baby; border.color: Theme.alpha(Theme.t.hot, 0.45); border.width: 1
         Rectangle {
@@ -35,7 +40,7 @@ Page {
                 anchors.centerIn: parent; spacing: 4
                 Image { anchors.horizontalCenter: parent.horizontalCenter; source: Theme.icon(page.active ? "stop" : "bolt", Theme.t.onAccent); width: go.size * 0.22; height: width; sourceSize: Qt.size(80, 80) }
                 T { anchors.horizontalCenter: parent.horizontalCenter; kind: "button"; color: Theme.t.onAccent; font.pixelSize: Theme.t.buttonSize + 2
-                    text: ({ idle: "Optimize", active: "Stop", stopping: "Restoring" })[Optimizer.state] || "Cancel" }
+                    text: go.word }
             }
         }
         Canvas {      // how far the comparison is
@@ -46,7 +51,7 @@ Page {
             onPChanged: requestPaint()
             onPaint: { const c = getContext("2d"); c.reset(); c.lineWidth = 5; c.lineCap = "round"; c.strokeStyle = Theme.t.hot.toString(); c.beginPath(); c.arc(width / 2, height / 2, width / 2 - 4, -Math.PI / 2, -Math.PI / 2 + Math.max(0.03, p) * 2 * Math.PI); c.stroke() }
         }
-        Press { id: gm; enabled: go.ready && Optimizer.state !== "stopping"; radius: go.radius; name: Optimizer.state === "active" ? "Stop" : page.busy ? "Cancel" : "Optimize"; onAct: page.busy ? Optimizer.stop() : Optimizer.start(page.gameId) }
+        Press { id: gm; enabled: go.ready && Optimizer.state !== "stopping"; radius: go.radius; name: go.word; onAct: page.busy ? Optimizer.stop() : Optimizer.start(page.gameId) }
     }
     component Numbers: Flow {
         spacing: Theme.sp(26)
@@ -59,26 +64,41 @@ Page {
     component Words: Column {
         spacing: 3
         property bool centered: false
-        T { width: parent.width; horizontalAlignment: parent.centered ? Text.AlignHCenter : Text.AlignLeft; kind: "hero"; text: page.chosen ? page.game.name : "Pick a game to start"; elide: Text.ElideRight }
+        T { width: parent.width; horizontalAlignment: parent.centered ? Text.AlignHCenter : Text.AlignLeft; kind: "hero"; text: page.chosen ? page.game.name : Optimizer.phaseName; elide: Text.ElideRight }
+        T { width: parent.width; wrapMode: Text.WordWrap; kind: "strong"; color: Theme.t.roseText; horizontalAlignment: parent.centered ? Text.AlignHCenter : Text.AlignLeft; text: Optimizer.phaseName; visible: page.chosen }
+        Row {      // how far it is: scan, choose, prepare, ready, game, optimized
+            visible: Optimizer.step > 0; spacing: 5; topPadding: 3; bottomPadding: 4
+            anchors.horizontalCenter: parent.centered ? parent.horizontalCenter : undefined
+            Repeater { model: 6; Rectangle { required property int index; width: 26; height: 5; radius: 2.5; color: index < Optimizer.step ? Theme.t.hot : Theme.t.trackBg } }
+        }
         T {
             width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: parent.centered ? Text.AlignHCenter : Text.AlignLeft; color: Theme.t.textSoft
-            text: page.active && Optimizer.matchOn.length ? "Your open match stays on " + Optimizer.matchOn + ". The next one goes over " + (page.used.name || "Direct") + "."
-                : page.active ? "Playing over " + (page.used.name || "Direct") + ". " + (Optimizer.gameSeen ? "The game is running." : "Start the game whenever you like.")
-                : page.busy ? Optimizer.status
-                : Optimizer.problem.length ? Optimizer.problem
-                : !page.chosen ? "Choose one in Games. CandyRoute measures every route to its server and uses the best."
-                : Library.running.indexOf(page.gameId) >= 0 ? "The game is running. Optimize before you join a match, because an open match keeps its route."
-                : "Ready. Optimize measures every route and picks the best one for this game only."
+            text: Optimizer.phase === "disconnected" && Optimizer.problem.length ? Optimizer.problem
+                : Optimizer.phase === "disconnected" && Library.running.indexOf(page.gameId) >= 0 ? "The game is running. " + (page.auto ? "Connect" : "Optimize") + " before you join a match, because an open match keeps its route."
+                : Optimizer.phaseText
         }
-        T { visible: page.active && Optimizer.status.length > 0; width: parent.width; wrapMode: Text.WordWrap; kind: "dim"; text: Optimizer.status; horizontalAlignment: parent.centered ? Text.AlignHCenter : Text.AlignLeft }
-        T { visible: Optimizer.problem.length > 0 && page.busy; width: parent.width; wrapMode: Text.WordWrap; kind: "dim"; color: Theme.t.rose; text: Optimizer.problem; horizontalAlignment: parent.centered ? Text.AlignHCenter : Text.AlignLeft }
+        T {        // the relay behind it, with what it measures now
+            readonly property var r: Optimizer.relay
+            visible: page.active && r.name !== undefined; width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: parent.centered ? Text.AlignHCenter : Text.AlignLeft
+            kind: "dim"; text: visible ? "Relay: " + r.name + (r.detail ? ", " + r.detail : "") + (r.used && Theme.t.dashNumbers ? "" : "  ·  " + Theme.ms(r.ping) + "  ·  jitter " + Theme.ms(r.jitter) + "  ·  " + Theme.pct(r.loss) + " lost") + (r.load !== undefined && r.load !== null ? "  ·  load " + r.load + " %" : "") + "  ·  " + (r.verified ? "verified" : "not verified") : ""
+        }
+        T { visible: page.active && Optimizer.status.length > 0 && Optimizer.phase !== "none" && Optimizer.phase !== "reconnecting"; width: parent.width; wrapMode: Text.WordWrap; kind: "dim"; text: Optimizer.status; horizontalAlignment: parent.centered ? Text.AlignHCenter : Text.AlignLeft }
+        T { visible: Optimizer.problem.length > 0 && page.busy && Optimizer.phase !== "reconnecting"; width: parent.width; wrapMode: Text.WordWrap; kind: "dim"; color: Theme.t.rose; text: Optimizer.problem; horizontalAlignment: parent.centered ? Text.AlignHCenter : Text.AlignLeft }
         T { visible: page.active && Optimizer.target.text !== undefined; width: parent.width; wrapMode: Text.WordWrap; kind: "tiny"; horizontalAlignment: parent.centered ? Text.AlignHCenter : Text.AlignLeft
             text: "Measured to: " + Optimizer.target.text + (Optimizer.target.kind === "region" ? ". It stands in until CandyRoute sees your game's own server." : "") }
     }
-    component Actions: Row {
+    component Region: Row {      // where the relay should be, for this game
+        visible: page.chosen && page.auto; spacing: 10
+        T { kind: "dim"; text: "Relay region"; anchors.verticalCenter: parent.verticalCenter }
+        Segs { visible: Servers.areas.length <= 3; model: Servers.areas.map(a => ({ id: a.id, text: a.id === "auto" ? "Auto" : a.text })); current: Optimizer.area; onPicked: (id) => Optimizer.setArea(id) }
+        Pick { visible: Servers.areas.length > 3; width: 200; name: "Relay region"; model: Servers.areas; current: Optimizer.area; onPicked: (id) => Optimizer.setArea(id) }
+    }
+    component Actions: Flow {
         spacing: 8
+        Btn { visible: Optimizer.phase === "none"; text: "Add a relay"; icon: "plus"; primary: true; onClicked: page.go("routes") }
+        Btn { visible: page.busy && page.auto && Optimizer.state === "active"; text: "Reconnect"; icon: "refresh"; onClicked: Optimizer.reconnect() }
         Btn { visible: page.chosen && !!page.game.steam && !Optimizer.gameSeen && Library.running.indexOf(page.gameId) < 0; text: "Play"; icon: "play"; onClicked: { const e = Library.launch(page.gameId); if (e.length) Store.say(e) } }
-        Btn { visible: page.chosen; text: "Profile"; icon: "profile"; onClicked: page.go("profile") }
+        Btn { visible: page.chosen; text: "Profile"; icon: "profile"; onClicked: page.profile() }
         Btn { text: page.chosen ? "Change game" : "Choose a game"; icon: "games"; primary: !page.chosen; onClicked: page.go("games") }
     }
 
@@ -97,7 +117,8 @@ Page {
                 spacing: Theme.sp(12)
                 Words { width: parent.width }
                 Numbers { width: parent.width }
-                Actions {}
+                Region {}
+                Actions { width: parent.width }
             }
             Image { id: sweets; visible: Theme.t.decorations && parent.width > 900; source: "qrc:/assets/deco/candies.svg"; width: 178; height: 82; sourceSize: Qt.size(380, 176); anchors.right: go1.left; anchors.rightMargin: 18; y: 0; opacity: 0.95 }
             Go { id: go1; x: parent.roomy ? parent.width - width - 6 : (parent.width - width) / 2; y: parent.roomy ? (parent.height - height) / 2 : left.height + 14 }
@@ -144,7 +165,7 @@ Page {
                     GameTile { id: q; width: 76; height: 78; game: modelData }
                     Rectangle { anchors.fill: q; radius: q.radius; color: "transparent"; border.width: 2; border.color: modelData.id === page.gameId ? Theme.t.hot : qm.containsMouse ? Theme.t.pink : "transparent" }
                     T { anchors.top: q.bottom; anchors.topMargin: 5; width: parent.width; kind: "tiny"; text: modelData.name; elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter }
-                    Press { id: qm; enabled: !page.busy; name: modelData.name; onAct: Store.setPref("game", modelData.id) }
+                    Press { id: qm; name: modelData.name; onAct: Optimizer.select(modelData.id) }
                 }
             }
         }
@@ -177,8 +198,10 @@ Page {
                     Grid { visible: Theme.t.dashNumbers; columns: 2; width: parent.width; rowSpacing: 10
                            Repeater { model: [["Ping", Theme.ms(page.used.ping)], ["Jitter", Theme.ms(page.used.jitter)], ["Packet loss", Theme.pct(page.used.loss)], ["Stability", Theme.score(page.used.stability), page.used.stability]]
                                       Metric { required property var modelData; width: parent.width / 2; label: modelData[0]; value: modelData[1]; level: modelData[2] } } }
+                    Region {}
                     Flow { width: parent.width; spacing: 8
-                           Btn { visible: page.chosen; text: "Profile"; icon: "profile"; onClicked: page.go("profile") }
+                           Btn { visible: page.auto && Optimizer.state === "active"; text: "Reconnect"; icon: "refresh"; onClicked: Optimizer.reconnect() }
+                           Btn { visible: page.chosen; text: "Profile"; icon: "profile"; onClicked: page.profile() }
                            Btn { text: page.chosen ? "Change game" : "Choose a game"; icon: "games"; onClicked: page.go("games") } }
                 }
             }
@@ -202,6 +225,7 @@ Page {
                 Row { visible: Theme.t.dashNumbers; anchors.horizontalCenter: parent.horizontalCenter; spacing: Theme.sp(30)
                       Metric { label: "Ping"; value: Theme.ms(page.used.ping) } Metric { label: "Jitter"; value: Theme.ms(page.used.jitter) }
                       Metric { label: "Packet loss"; value: Theme.pct(page.used.loss) } Metric { label: "Stability"; value: Theme.score(page.used.stability); level: page.used.stability } }
+                Region { anchors.horizontalCenter: parent.horizontalCenter }
                 Actions { anchors.horizontalCenter: parent.horizontalCenter }
             }
         }

@@ -93,6 +93,7 @@ class Background : public QObject {
   void setTray(bool on);
   void refresh();
   void notify(const QString& text);
+  QString now() const;
   QString tip() const;
   static QString program();
 

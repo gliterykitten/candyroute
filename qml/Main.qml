@@ -50,11 +50,12 @@ Window {
     function item(id) { for (const g of groups) for (const i of g.items) if (i.id === id) return i; return null }
     property string page: "dashboard"
     property string gameFilter: ""
+    property string profileOf: ""        // whose profile is shown; empty: the selected game
     readonly property bool customizing: groups[2].items.some(i => i.id === page)
     readonly property bool slim: Theme.t.sidebar === "icons" || width < 980
     readonly property var folded: Store.prefs.folded.split(",")
     function fold(title) { Store.setPref("folded", folded.indexOf(title) >= 0 ? folded.filter(t => t !== title).join(",") : folded.concat(title).filter(t => t.length).join(",")) }
-    function go(id) { if (item(id)) { page = id; Store.setPref("page", id); if (id !== "games") { gameFilter = ""; find.text = "" } } }
+    function go(id) { if (item(id)) { page = id; if (id !== "profile") profileOf = ""; Store.setPref("page", id); if (id !== "games") { gameFilter = ""; find.text = "" } } }
 
     Component.onCompleted: {
         const g = String(Store.prefs.window).split(",").map(Number)
@@ -196,7 +197,7 @@ Window {
                     color: Theme.alpha(Theme.t.panel, 0.8); border.color: Theme.t.lineSoft
                     Rectangle { x: 12; width: 8; height: 8; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: parent.on ? Theme.t.hot : Theme.t.trackBg }
                     T { id: st; x: 26; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: Theme.fsSmall
-                        text: ({ idle: "Normal connection", starting: "Setting up", measuring: "Measuring", active: "Optimizing", stopping: "Restoring" })[Optimizer.state] }
+                        text: Optimizer.phaseName }
                     Press { radius: parent.radius; name: st.text; onAct: win.go("dashboard") }
                 }
                 Field { id: find; objectName: "find"; width: 210; icon: "search"; hint: "Find a game"; onEdited: { const t = text; win.go("games"); win.gameFilter = t }

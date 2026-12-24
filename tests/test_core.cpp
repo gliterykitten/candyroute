@@ -118,6 +118,22 @@ static void sys() {
   close(fd);
 }
 
+// Which processes are one game. The numbers are made up, the shapes are Steam's, Proton's and Lutris's.
+static void families() {
+  const auto p = [](int pid, int parent, std::vector<std::string> names, std::string family = "", std::string prefix = "") { Proc x; x.pid = pid; x.parent = parent; x.names = std::move(names); x.family = std::move(family); x.prefix = std::move(prefix); return x; };
+  const std::vector<Proc> all = {
+      p(1, 0, {"systemd"}), p(10, 1, {"bash", "steam"}), p(11, 10, {"steamwebhelper"}),
+      p(20, 10, {"reaper"}, "steam 5"), p(21, 20, {"game"}, "steam 5"), p(22, 21, {"voice"}), p(23, 22, {"voice-net"}), p(24, 21, {"steamwebhelper"}, "steam 5"),
+      p(30, 1, {"wine64", "arena.exe"}, "steam 6", "/pfx/6"), p(31, 1, {"wineserver64"}, "", "/pfx/6"), p(32, 1, {"wineserver64"}, "", "/pfx/7"), p(33, 1, {"wine64", "services.exe"}, "", "/pfx/6"), p(34, 1, {"wine64", "anticheat.exe"}, "steam 6", "/pfx/6"),
+      p(40, 1, {"firefox"}), p(41, 1, {"orphan"})};
+  CHECK((wholeGame(all, {21}) == std::vector<int>{20, 21, 22, 23}));      // not Steam, not its web helper
+  CHECK((wholeGame(all, {30}) == std::vector<int>{30, 31, 34}));          // its own Wine server, not another game's
+  CHECK((wholeGame(all, {41}) == std::vector<int>{41}));                  // what init adopted has no family
+  CHECK(wholeGame(all, {}).empty());
+  CHECK(isWinePart(all[9]) && isWinePart(all[11]) && !isWinePart(all[8]));      // left over, they aren't a running game
+  CHECK(isLauncher(all[1]) && isLauncher(p(9, 1, {"wine64-preloader", "battle.net.exe"})) && !isLauncher(p(9, 1, {"steam", "game"})));
+}
+
 static void prober() {
   // TCP to a port nobody listens on: a refusal is still a real round trip
   const auto r = probeOnce({{7, "", "127.0.0.1", Method::Tcp, 9, 0.05}}, 5);
@@ -128,7 +144,7 @@ static void prober() {
 }
 
 int main() {
-  stats(); selector(); config(); sys(); prober();
+  stats(); selector(); config(); sys(); families(); prober();
   std::printf(fails ? "%d failed\n" : "core: all passed\n", fails);
   return fails != 0;
 }

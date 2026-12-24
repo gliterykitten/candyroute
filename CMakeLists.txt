@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 cmake_minimum_required(VERSION 3.21)
-project(candyroute VERSION 1.0.0 LANGUAGES CXX)
+project(candyroute VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,7 +35,7 @@ target_link_libraries(candyroute-bench PRIVATE cr_core)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 add_library(cr_app STATIC
-  src/app/background.cpp src/app/library.cpp src/app/look.cpp src/app/optimizer.cpp src/app/painters.cpp src/app/servers.cpp src/app/shell.cpp src/app/store.cpp
+  src/app/background.cpp src/app/library.cpp src/app/look.cpp src/app/optimizer.cpp src/app/phases.cpp src/app/painters.cpp src/app/servers.cpp src/app/shell.cpp src/app/store.cpp
   src/app/background.h src/app/library.h src/app/look.h src/app/optimizer.h src/app/painters.h src/app/servers.h src/app/shell.h src/app/store.h)
 target_link_libraries(cr_app PUBLIC cr_core Qt6::Core Qt6::DBus Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick)
 target_compile_definitions(cr_app PUBLIC CR_VERSION="${PROJECT_VERSION}"

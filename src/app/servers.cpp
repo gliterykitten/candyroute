@@ -258,7 +258,7 @@ const Servers::Server* Servers::find(const QString& id) const {
 
 bool Servers::allowed(const Server& s) const {
   const QString want = store_->prefs()["servers"].toString();
-  return want == "auto" || want == "country:" + s.country || want == "server:" + s.id;
+  return (want == "auto" && (area_ == "auto" || area_ == areaOf(s.country))) || want == "country:" + s.country || want == "server:" + s.id;
 }
 
 // ---- for the pages -----------------------------------------------------------------
@@ -289,6 +289,33 @@ QVariantList Servers::countries() const {
   QStringList seen;
   for (const auto& v : list()) { const auto m = v.toMap(); if (!seen.contains(m["country"].toString())) { seen << m["country"].toString(); out << QVariantMap{{"code", m["country"]}, {"name", m["name"]}}; } }
   return out;
+}
+
+QString Servers::areaOf(const QString& c) {
+  static const QHash<QString, QString> areas = {
+      {"EU", "AD AL AT BA BE BG BY CH CY CZ DE DK EE ES FI FO FR GB GG GI GR HR HU IE IM IS IT JE LI LT LU LV MC MD ME MK MT NL NO PL PT RO RS RU SE SI SK SM UA VA XK"},
+      {"NA", "BM CA CR CU DO GL GT HN HT JM MX NI PA PR SV US"}, {"SA", "AR BO BR CL CO EC GF GY PE PY SR UY VE"},
+      {"ME", "AE BH IL IQ IR JO KW LB OM PS QA SA SY TR YE"}, {"OC", "AU FJ GU NC NZ PF PG"},
+      {"AF", "AO BJ BW CD CI CM DJ DZ EG ET GA GH KE LY MA MG MU MZ NA NG RE RW SD SN TN TZ UG ZA ZM ZW"}};
+  for (auto it = areas.begin(); it != areas.end(); ++it) if (it->split(' ').contains(c)) return it.key();
+  return "AS";
+}
+
+QVariantList Servers::areas() const {
+  QStringList there;
+  for (const auto& s : servers_) if (s.proven && !there.contains(areaOf(s.country))) there << areaOf(s.country);
+  QVariantList out{QVariantMap{{"id", "EU"}, {"text", tr("Europe")}}};
+  for (const auto& [id, text] : {std::pair{"NA", tr("North America")}, {"SA", tr("South America")}, {"ME", tr("Middle East")}, {"AS", tr("Asia")}, {"OC", tr("Oceania")}, {"AF", tr("Africa")}})
+    if (there.contains(id) || area_ == id) out << QVariantMap{{"id", id}, {"text", text}};
+  out << QVariantMap{{"id", "auto"}, {"text", tr("Auto, the best anywhere")}};
+  return out;
+}
+
+Servers::Scan Servers::scan() const {
+  Scan c;
+  if (store_->prefs()["servers"].toString() == "off") return c;
+  for (const auto& s : servers_) if (allowed(s)) { ++c.asked; if (s.state == "online" && s.window.summary(20).received >= 3) ++c.answered; }
+  return c;
 }
 
 QString Servers::best() const {

@@ -19,7 +19,7 @@ Item {
         x: 6; y: 4; spacing: 8
         Segs { model: [{ id: "all", text: "All" }, { id: "installed", text: "Installed" }, { id: "favorites", text: "Favourites" }, { id: "mine", text: "Added by you" }]; current: page.show; onPicked: (id) => page.show = id }
         Btn { text: "Add a game"; icon: "plus"; active: page.adding; anchors.verticalCenter: parent.verticalCenter; onClicked: page.adding = !page.adding }
-        Btn { icon: "refresh"; tip: "Look for Steam games again"; anchors.verticalCenter: parent.verticalCenter; onClicked: Library.rescan() }
+        Btn { icon: "refresh"; tip: "Look for installed games again"; anchors.verticalCenter: parent.verticalCenter; onClicked: Library.rescan() }
     }
     Card {
         id: add
@@ -56,18 +56,18 @@ Item {
                 border.color: cell.on ? Theme.t.hot : Theme.t.lineSoft; border.width: cell.on ? 2 : 1
                 Shade {}
                 HoverHandler { id: hover }
-                Press { radius: parent.radius; name: cell.modelData.name; onAct: { if (Optimizer.state === "idle") { Store.setPref("game", cell.modelData.id); page.go("dashboard") } else Store.say("Stop optimizing before you change the game.") } }
+                Press { radius: parent.radius; name: cell.modelData.name; onAct: { if (Optimizer.select(cell.modelData.id)) page.go("dashboard") } }
                 GameTile { x: 8; y: 8; width: parent.width - 16; height: parent.height - 24 - label.height; game: cell.modelData }
                 Tag { visible: cell.running; x: 14; y: 14; text: "Running"; tone: "on" }
                 Column {
                     id: label
                     x: 11; width: parent.width - 22; anchors.bottom: parent.bottom; anchors.bottomMargin: 8
                     T { kind: "strong"; text: cell.modelData.name; width: parent.width; elide: Text.ElideRight }
-                    T { kind: "tiny"; text: cell.modelData.installed ? "Installed" : cell.modelData.custom ? "Added by you" : cell.modelData.steam ? "Not installed" : "Found when it runs"; width: parent.width; elide: Text.ElideRight }
+                    T { kind: "tiny"; text: cell.modelData.installed ? (cell.modelData.from ? "Installed, " + cell.modelData.from : "Installed") : cell.modelData.custom ? "Added by you" : cell.modelData.steam ? "Not installed" : "Found when it runs"; width: parent.width; elide: Text.ElideRight }
                 }
                 Row {
                     anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 12; spacing: 4
-                    Btn { visible: hover.hovered || activeFocus; icon: "profile"; tip: "Profile"; onClicked: { if (Optimizer.state === "idle") Store.setPref("game", cell.modelData.id); page.go("profile") } }
+                    Btn { visible: hover.hovered || activeFocus; icon: "profile"; tip: "Profile"; onClicked: { if (Window.window) Window.window.profileOf = cell.modelData.id; page.go("profile") } }
                     Btn { visible: hover.hovered || cell.modelData.favorite; icon: cell.modelData.favorite ? "heart-full" : "heart"; tip: cell.modelData.favorite ? "Remove from favourites" : "Add to favourites"; onClicked: Library.setProfile(cell.modelData.id, "favorite", !cell.modelData.favorite) }
                 }
             }

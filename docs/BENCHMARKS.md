@@ -39,3 +39,6 @@ sudo tests/net/test_helper.sh build
 ```bash
 sudo tests/net/test_app.sh build
 ```
+```bash
+sudo tests/net/test_auto.sh build
+```

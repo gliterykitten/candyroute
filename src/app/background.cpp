@@ -143,7 +143,7 @@ class TrayItem : public QDBusAbstractAdaptor {
   int windowId() const { return 0; }
   QString none() const { return {}; }
   TrayPixmaps noIcon() const { return {}; }
-  TrayPixmaps icon() const { return pixmaps(b_->optimizer_->state() == "active"); }
+  TrayPixmaps icon() const { return pixmaps(b_->optimizer_->step() >= 4); }
   TrayTip toolTip() const { return {QString(), {}, title(), b_->tip()}; }
   bool itemIsMenu() const { return false; }
   QDBusObjectPath menu() const { return QDBusObjectPath(kMenuPath); }
@@ -179,7 +179,7 @@ class TrayMenu : public QDBusAbstractAdaptor {
   Q_PROPERTY(QStringList IconThemePath READ themes)
 
  public:
-  enum { Root, Open, Start, Stop, Line, Exit, Last };
+  enum { Root, Now, Open, Start, Again, Stop, Line, Exit, Last };
   TrayMenu(QObject* at, Background* b) : QDBusAbstractAdaptor(at), b_(b) {}
   uint version() const { return 3; }
   QString direction() const { return QStringLiteral("ltr"); }
@@ -187,7 +187,7 @@ class TrayMenu : public QDBusAbstractAdaptor {
   QStringList themes() const { return {}; }
   void changed() {
     MenuItems now;
-    for (int i = Open; i < Last; ++i) now << MenuItem{i, properties(i)};
+    for (int i = Now; i < Last; ++i) now << MenuItem{i, properties(i)};
     emit ItemsPropertiesUpdated(now, {});
   }
 
@@ -196,9 +196,11 @@ class TrayMenu : public QDBusAbstractAdaptor {
     const QString state = b_->optimizer_->state();
     switch (id) {
       case Root: return {{"children-display", "submenu"}};
+      case Now: return {{"label", b_->now().replace("_", "__")}, {"enabled", false}, {"visible", true}};
       case Open: return {{"label", b_->tr("Open CandyRoute")}, {"enabled", true}, {"visible", true}};
       case Start: return {{"label", b_->tr("Start Optimization")}, {"enabled", state == "idle" && !b_->leaving_}, {"visible", true}};
-      case Stop: return {{"label", b_->tr("Stop Optimization")}, {"enabled", state != "idle" && state != "stopping"}, {"visible", true}};
+      case Again: return {{"label", b_->tr("Reconnect")}, {"enabled", state == "active"}, {"visible", true}};
+      case Stop: return {{"label", b_->tr("Disconnect")}, {"enabled", state != "idle" && state != "stopping"}, {"visible", true}};
       case Line: return {{"type", "separator"}, {"visible", true}};
       case Exit: return {{"label", b_->tr("Exit CandyRoute")}, {"enabled", !b_->leaving_}, {"visible", true}};
       default: return {};
@@ -216,6 +218,7 @@ class TrayMenu : public QDBusAbstractAdaptor {
     // after the answer: a tray waits for it
     if (id == Open) QTimer::singleShot(0, b_, [b = b_] { b->open(); });
     if (id == Start) QTimer::singleShot(0, b_, &Background::startOptimizing);
+    if (id == Again) QTimer::singleShot(0, b_->optimizer_, &Optimizer::reconnect);
     if (id == Stop) QTimer::singleShot(0, b_->optimizer_, &Optimizer::stop);
     if (id == Exit) QTimer::singleShot(0, b_, &Background::leave);
     return true;
@@ -225,7 +228,7 @@ class TrayMenu : public QDBusAbstractAdaptor {
   uint GetLayout(int parent, int depth, const QStringList& names, MenuLayout& layout) {
     layout = {parent, only(properties(parent), names), {}};
     if (parent == Root && depth != 0)
-      for (int i = Open; i < Last; ++i) layout.children << QDBusVariant(QVariant::fromValue(MenuLayout{i, only(properties(i), names), {}}));
+      for (int i = Now; i < Last; ++i) layout.children << QDBusVariant(QVariant::fromValue(MenuLayout{i, only(properties(i), names), {}}));
     return 1;
   }
   MenuItems GetGroupProperties(const QList<int>& ids, const QStringList& names) {
@@ -377,22 +380,21 @@ void Background::setTray(bool on) {
   emit trayChanged();
 }
 
-QString Background::tip() const {
-  const QString s = optimizer_->state(), game = library_->game(optimizer_->game()).value("name").toString();
-  if (s == "active") {
-    QString on;
-    for (const auto& r : optimizer_->routes()) if (r.toMap()["used"].toBool()) on = r.toMap()["name"].toString();
-    return optimizer_->matchOn().isEmpty() ? tr("%1 plays over %2").arg(game, on) : tr("%1: the open match stays on %2, the next one goes over %3").arg(game, optimizer_->matchOn(), on);
-  }
-  return s == "idle" ? tr("Not optimizing. Every program uses your normal connection.") : optimizer_->status();
+// The first line of the menu: the game, and the relay it has.
+QString Background::now() const {
+  const QString id = optimizer_->state() == "idle" ? store_->prefs()["game"].toString() : optimizer_->game();
+  const QString game = library_->game(id)["name"].toString(), relay = optimizer_->relay()["name"].toString();
+  return game.isEmpty() ? optimizer_->phaseName() : relay.isEmpty() ? tr("%1: %2").arg(game, optimizer_->phaseName()) : tr("%1 over %2: %3").arg(game, relay, optimizer_->phaseName());
 }
+
+QString Background::tip() const { return optimizer_->phaseName() + ". " + optimizer_->phaseText(); }
 
 void Background::refresh() {
   if (!item_) return;
-  const QString now = optimizer_->state() + (leaving_ ? "!" : "") + tip();
-  if (now == said_) return;
-  const bool lit = optimizer_->state() == "active", was = said_.startsWith("active");
-  said_ = now;
+  const bool lit = optimizer_->step() >= 4, was = said_.startsWith("lit");
+  const QString now_ = QString(lit ? "lit" : "") + optimizer_->state() + (leaving_ ? "!" : "") + now() + tip();
+  if (now_ == said_) return;
+  said_ = now_;
   if (lit != was) emit item_->NewIcon();
   emit item_->NewToolTip();
   menu_->changed();

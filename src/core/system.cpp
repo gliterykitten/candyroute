@@ -22,23 +22,38 @@ std::string slurp(const std::string& path) {
   return {std::istreambuf_iterator<char>(f), {}};
 }
 
-std::string baseLower(std::string s) {
-  if (const auto p = s.find_last_of("/\\"); p != std::string::npos) s = s.substr(p + 1);
+std::string lower(std::string s) {
   std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
   return s;
 }
 
-uint64_t startTime(const std::string& dir) {
+std::string baseLower(std::string s) {
+  if (const auto p = s.find_last_of("/\\"); p != std::string::npos) s = s.substr(p + 1);
+  return lower(std::move(s));
+}
+
+uint64_t startTime(const std::string& dir, int* parent) {
   const std::string s = slurp(dir + "/stat");
   const auto p = s.rfind(')');   // the name may hold spaces and brackets
   if (p == std::string::npos) return 0;
   std::istringstream in(s.substr(p + 1));
   std::string skip;
-  for (int i = 3; i < 22; ++i) in >> skip;
+  in >> skip >> *parent;
+  for (int i = 5; i < 22; ++i) in >> skip;
   uint64_t v = 0;
   in >> v;
   return v;
 }
+
+// Wine shows this computer's files as drive Z:
+std::string plainPath(std::string s) {
+  std::replace(s.begin(), s.end(), '\\', '/');
+  if (s.size() > 3 && (s[0] == 'Z' || s[0] == 'z') && s[1] == ':' && s[2] == '/') s.erase(0, 2);
+  return lower(s);
+}
+
+bool isServer(const Proc& p) { return !p.names.empty() && p.names[0].rfind("wineserver", 0) == 0; }
+bool isWine(const Proc& p) { return isServer(p) || std::any_of(p.names.begin(), p.names.end(), [](const std::string& n) { return n.size() > 4 && n.ends_with(".exe"); }); }
 
 Proc look(int pid, uint64_t start, const std::string& dir) {
   Proc p;
@@ -48,21 +63,48 @@ Proc look(int pid, uint64_t start, const std::string& dir) {
     std::string e(link, size_t(n));
     if (const auto d = e.find(" (deleted)"); d != std::string::npos) e.resize(d);
     p.names.push_back(baseLower(e));
+    p.paths.push_back(lower(e));
   }
   const std::string raw = slurp(dir + "/cmdline");
   for (size_t i = 0, k = 0; i < raw.size(); ++k) {
     const std::string arg = raw.c_str() + i;
     i += arg.size() + 1;
     const std::string b = baseLower(arg);
-    if ((k == 0 || (b.size() > 4 && b.ends_with(".exe"))) && !b.empty()) p.names.push_back(b);
+    if ((k == 0 || (b.size() > 4 && b.ends_with(".exe"))) && !b.empty()) { p.names.push_back(b); p.paths.push_back(plainPath(arg)); }
+    if (arg.rfind("AppId=", 0) == 0 && p.cmdline.ends_with(" SteamLaunch")) p.steamApp = std::atoi(arg.c_str() + 6);   // Steam's own wrapper around every game
     p.cmdline += (k ? " " : "") + arg;
   }
   const std::string env = slurp(dir + "/environ");
+  std::string lutris, title, shortcut, home;
   for (size_t i = 0; i < env.size();) {
     const char* v = env.c_str() + i;
-    if (std::strncmp(v, "SteamAppId=", 11) == 0) { p.steamApp = std::atoi(v + 11); break; }
+    const auto is = [v](const char* key) { const size_t n = std::strlen(key); return std::strncmp(v, key, n) == 0 && v[n] == '=' ? v + n + 1 : nullptr; };
+    if (const char* x = is("SteamAppId")) { if (std::atoi(x) > 0) p.steamApp = std::atoi(x); }
+    else if (const char* y = is("SteamGameId")) shortcut = y;
+    else if (const char* h = is("HEROIC_APP_NAME")) p.heroic = h;
+    else if (const char* l = is("LUTRIS_GAME_UUID")) lutris = l;
+    else if (const char* n = is("GAME_NAME")) title = n;
+    else if (const char* w = is("WINEPREFIX")) p.prefix = w;
+    else if (const char* o = is("HOME")) home = o;
+    else if (const char* d = is("STEAM_COMPAT_INSTALL_PATH")) p.install = plainPath(d);
     i += std::strlen(v) + 1;
   }
+  if (isWine(p)) {
+    if (p.prefix.empty() && !home.empty()) p.prefix = home + "/.wine";
+    while (p.prefix.size() > 1 && p.prefix.back() == '/') p.prefix.pop_back();
+    char cwd[4096];
+    const ssize_t n = readlink((dir + "/cwd").c_str(), cwd, sizeof cwd);
+    for (auto& path : p.paths) {
+      if (path.rfind("c:/", 0) == 0) path = lower(p.prefix) + "/drive_c" + path.substr(2);       // drive C: is a folder in there
+      else if (path[0] != '/' && path.find(':') == std::string::npos && n > 0) path = lower(std::string(cwd, size_t(n))) + "/" + (path.rfind("./", 0) == 0 ? path.substr(2) : path);
+    }
+  } else p.prefix.clear();
+  if (!lutris.empty()) p.title = title;                  // anyone may set GAME_NAME; Lutris sets both
+  while (p.install.size() > 1 && p.install.back() == '/') p.install.pop_back();
+  if (!p.heroic.empty()) p.family = "heroic " + p.heroic;
+  else if (!lutris.empty()) p.family = "lutris " + lutris;
+  else if (p.steamApp) p.family = "steam " + std::to_string(p.steamApp);
+  else if (shortcut.size() > 6) p.family = "shortcut " + shortcut;   // a program you added to Steam yourself
   return p;
 }
 
@@ -70,6 +112,9 @@ Proc look(int pid, uint64_t start, const std::string& dir) {
 
 const std::vector<Proc>& ProcScanner::scan() {
   if (uid_ < 0) uid_ = int(getuid());
+  double up = 0;
+  std::ifstream("/proc/uptime") >> up;
+  const double hz = double(sysconf(_SC_CLK_TCK));
   std::vector<Proc> next;
   DIR* d = opendir("/proc");
   if (!d) return procs_;
@@ -79,19 +124,57 @@ const std::vector<Proc>& ProcScanner::scan() {
     const std::string dir = std::string("/proc/") + e->d_name;
     struct stat st{};
     if (stat(dir.c_str(), &st) != 0 || int(st.st_uid) != uid_) continue;
-    const uint64_t start = startTime(dir);
+    int parent = 0;
+    const uint64_t start = startTime(dir, &parent);
     const auto old = std::find_if(procs_.begin(), procs_.end(), [&](const Proc& p) { return p.pid == pid && p.start == start; });
-    if (old != procs_.end()) {
+    // Wine writes a program's real name over its command line a moment after the start
+    if (old != procs_.end() && up - double(start) / hz > 30) {
       // exec() keeps the pid and start time but changes the program
       char link[4096];
       const ssize_t n = readlink((dir + "/exe").c_str(), link, sizeof link);
-      if (n <= 0 || (!old->names.empty() && old->names.front() == baseLower(std::string(link, size_t(n))))) { next.push_back(*old); continue; }
+      if (n <= 0 || (!old->names.empty() && old->names.front() == baseLower(std::string(link, size_t(n))))) { next.push_back(*old); next.back().parent = parent; continue; }
     }
     next.push_back(look(pid, start, dir));
+    next.back().parent = parent;
   }
   closedir(d);
   procs_ = std::move(next);
   return procs_;
+}
+
+int newestPid() {
+  std::ifstream f("/proc/loadavg");
+  std::string skip;
+  int pid = 0;
+  f >> skip >> skip >> skip >> skip >> pid;
+  return pid;
+}
+
+bool isLauncher(const Proc& p) {
+  static const std::set<std::string> known = {"steam", "steam.exe", "steamwebhelper", "steamwebhelper.exe", "gameoverlayui", "fossilize_replay", "heroic", "legendary", "gogdl", "nile", "lutris", "bottles",
+      "battle.net.exe", "battle.net launcher.exe", "agent.exe", "epicgameslauncher.exe", "epicwebhelper.exe", "eadesktop.exe", "origin.exe", "upc.exe", "ubisoftconnect.exe", "galaxyclient.exe", "riotclientservices.exe"};
+  // the last name is the program itself: "wine64-preloader" comes before "agent.exe"
+  return !p.names.empty() && known.count(p.names.back()) > 0;
+}
+
+bool isWinePart(const Proc& p) {
+  static const std::set<std::string> known = {"services.exe", "winedevice.exe", "plugplay.exe", "svchost.exe", "explorer.exe", "rpcss.exe", "conhost.exe", "wineboot.exe", "tabtip.exe", "start.exe"};
+  return isServer(p) || (!p.names.empty() && known.count(p.names.back()) > 0);
+}
+
+std::vector<int> wholeGame(const std::vector<Proc>& all, const std::vector<int>& found) {
+  std::set<int> in(found.begin(), found.end());
+  std::set<std::string> families;
+  for (const auto& p : all) if (in.count(p.pid) && !p.family.empty()) families.insert(p.family);
+  for (bool more = !in.empty(); more;) {
+    more = false;
+    for (const auto& p : all)
+      if (!in.count(p.pid) && !isLauncher(p) && ((p.parent > 1 && in.count(p.parent)) || (!p.family.empty() && families.count(p.family)))) { in.insert(p.pid); more = true; }
+  }
+  std::set<std::string> folders;
+  for (const auto& p : all) if (in.count(p.pid) && !isServer(p) && !p.prefix.empty()) folders.insert(p.prefix);
+  for (const auto& p : all) if (isServer(p) && folders.count(p.prefix)) in.insert(p.pid);
+  return {in.begin(), in.end()};
 }
 
 bool publicIPv4(const std::string& ip) {

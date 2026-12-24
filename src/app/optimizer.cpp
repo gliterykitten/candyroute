@@ -54,8 +54,36 @@ Optimizer::Optimizer(Store* store, Library* library, Servers* servers, QObject* 
   tick_.setInterval(1000);
   connect(&tick_, &QTimer::timeout, this, &Optimizer::tick);
   connect(library_, &Library::started, this, [this](const QString& id) {
-    if (state_ == "idle" && store_->prefs().value("autoStart").toBool()) { store_->note(tr("%1 started.").arg(library_->game(id).value("name").toString())); start(id); }
+    if (!store_->prefs().value("autoStart").toBool()) return;
+    const bool waits = state_ == "active" && !gameSeen_ && !compareOnly_ && id != game_ && !library_->running().contains(game_);   // prepared for another game that isn't running
+    if (state_ != "idle" && !waits) return;
+    store_->note(tr("%1 started.").arg(library_->game(id).value("name").toString()));
+    store_->setPref("game", id);
+    if (waits) change(id, tr("Changing to %1.").arg(library_->game(id)["name"].toString())); else start(id);
   });
+  // A quick game is in a match a second after its start, and a connection stays
+  // on the route it was opened on. So every new process on this computer is a
+  // reason to look, for a moment, but never with more than 5 % of a processor.
+  watch_.setInterval(100);
+  connect(&watch_, &QTimer::timeout, this, [this] {
+    if (state_ != "active" || gameSeen_ || !helperReady_) { watch_.stop(); return; }
+    const double now = cr::monotonicNow();
+    if (const int n = cr::newestPid(); n != newest_) { newest_ = n; watchUntil_ = now + 1.5; }
+    if (now > watchUntil_ || now < watchNext_) return;
+    adopt();
+    const double after = cr::monotonicNow();
+    watchNext_ = after + std::max(0.09, 20 * (after - now));
+  });
+  redo_.setSingleShot(true);
+  redo_.setInterval(1200);
+  connect(&redo_, &QTimer::timeout, this, &Optimizer::reconsider);
+  const auto touched = [this] { servers_->setArea(area()); emit areaChanged(); if (state_ == "idle") look(); else redo_.start(); };
+  connect(store_, &Store::prefsChanged, this, touched);
+  connect(store_, &Store::relaysChanged, this, touched);
+  connect(library_, &Library::gamesChanged, this, touched);
+  connect(servers_, &Servers::changed, this, [this] { if (phase_ == "none" && !servers_->best().isEmpty() && !redo_.isActive()) redo_.start(); else if (phase_ == "scanning") emit stateChanged(); });
+  servers_->setArea(area());
+  look();
 }
 
 Optimizer::~Optimizer() {
@@ -75,6 +103,7 @@ Optimizer::Route* Optimizer::route(int slot) {
 void Optimizer::setState(const QString& s, const QString& status) {
   state_ = s;
   status_ = status;
+  look();
   emit stateChanged();
 }
 
@@ -113,9 +142,47 @@ void Optimizer::compare() { begin(store_->prefs().value("game").toString(), true
 
 void Optimizer::begin(const QString& game, bool compareOnly) {
   if (state_ != "idle") return;
+  next_.clear();
+  open(game, compareOnly);
+}
+
+// From one game to another, or once more for the same one. The helper stays, so
+// nobody has to type the password again.
+void Optimizer::change(const QString& game, const QString& why) {
+  if (state_ == "active") saveSession();
+  tick_.stop();
+  if (prober_) prober_->set({});
+  if (!why.isEmpty()) store_->note(why);
+  if (helper_ && helperReady_) { helperReady_ = false; resetting_ = true; send("reset"); }
+  open(game, false);
+}
+
+// No internet for now, or nothing answered. A prepared route is worth waiting for.
+void Optimizer::tryAgain(const QString& why) {
+  if (compareOnly_ || !store_->prefs()["autoRoute"].toBool()) { problem_ = why; end(why); return; }
+  if (!waiting4net_) store_->note(why);
+  tick_.stop();
+  if (prober_) prober_->set({});
+  problem_ = why;
+  waiting4net_ = true;
+  setState("starting", why);
+  QTimer::singleShot(6000, this, [this, run = run_] { if (run == run_ && waiting4net_) change(game_, {}); });
+}
+
+void Optimizer::open(const QString& game, bool compareOnly) {
   ++run_;
-  game_ = game; compareOnly_ = compareOnly; problem_.clear();
-  gameSeen_ = pinned_ = helperReady_ = restarted_ = false;
+  if (game != game_ || compareOnly) { waiting4net_ = false; }
+  wanted_ = denied_ = wasReady_ = broken_ = false;
+  applied_ = -1;
+  relayedAt_ = strayAt_ = -1e9;
+  flowsAt_ = 0;
+  backPackets_.clear();
+  game_ = game; compareOnly_ = compareOnly;
+  if (!waiting4net_) problem_.clear();
+  if (!helper_) helperReady_ = false;
+  gameSeen_ = pinned_ = restarted_ = false;
+  recipe_ = recipe();
+  servers_->setArea(area());
   slot_ = switches_ = waiting_ = ticks_ = 0;
   matchSlot_ = -1;
   goneSince_ = -1;
@@ -143,7 +210,7 @@ void Optimizer::findTarget() {
     t.port = profile["port"].toInt();
     t.method = method == "tcp" ? cr::Method::Tcp : cr::Method::Icmp;
   } else {
-    const QString region = profile["region"].toString().isEmpty() ? store_->prefs()["region"].toString() : profile["region"].toString();
+    const QString region = city();
     host = library_->regionHost(region).toStdString();
     t.text = tr("%1 data centre").arg(library_->regionName(region)); t.kind = "region";
   }
@@ -152,9 +219,10 @@ void Optimizer::findTarget() {
   background(this, [host] { const auto ips = cr::resolve(host, true); return ips.empty() ? std::string() : ips.front(); },
              [this, t, run, host](const std::string& ip) {
                if (run != run_ || state_ != "starting") return;
-               if (ip.empty()) { problem_ = tr("%1 can't be found. Is this computer online?").arg(QString::fromStdString(host)); end(problem_); return; }
+               if (ip.empty()) { tryAgain(tr("%1 can't be found. Is this computer online?").arg(QString::fromStdString(host))); return; }
                target_ = t;
                target_.ip = ip;
+               base_ = target_;
                prepareRoutes();
              });
 }
@@ -272,6 +340,12 @@ void Optimizer::askAgain() {
 // ---- the helper --------------------------------------------------------------
 
 void Optimizer::startHelper() {
+  wanted_ = true;
+  if (helper_ || denied_) {                                 // it is here from the last game, or was refused while the servers were asked
+    setState(state_ == "active" ? "active" : "starting", helperReady_ || resetting_ ? tr("Setting up routes…") : tr("Asking for permission to set up routes…"));
+    if (denied_) refused(); else if (helperReady_) configure();
+    return;
+  }
   setState("starting", tr("Asking for permission to set up routes…"));
   helperReady_ = false;
   helper_ = new QProcess(this);
@@ -296,29 +370,45 @@ void Optimizer::startHelper() {
 
 void Optimizer::send(const QString& line) { if (helper_) helper_->write((line + "\n").toUtf8()); }
 
+// Everything the helper has to set up, once both it and the routes are known.
+void Optimizer::configure() {
+  waiting_ = 0;
+  setState(state_, tr("Setting up routes…"));
+  if (strict()) send("strict on");
+  if (store_->prefs()["gameDns"].toString() == "route") send("dns " + QString(kResolver));
+  for (const auto& r : routes_) if (!r.setup.isEmpty()) { send(r.setup); ++waiting_; }
+  const auto lines = cr::uplinks();
+  if (!compareOnly_ && !lines.empty() && lines[0].wireless && store_->prefs()["wifiPower"].toBool()) send("wifi " + QString::fromStdString(lines[0].device));
+  if (!compareOnly_) adopt();      // a match joined while CandyRoute measures can be moved later
+  if (!waiting_) measure();
+}
+
 void Optimizer::helperLine(const QString& line) {
   const auto w = line.split(' ');
   if (w.size() < 2) return;
   if (w[0] == "flow" && w.size() == 6) {
+    if (resetting_) return;
     const QString key = w[1] + " " + w[2] + " " + w[3] + " " + w[4];
     const qint64 n = w[5].toLongLong();
     flowRate_[key] = flowPackets_.count(key) ? n - flowPackets_[key] : 0;
     flowPackets_[key] = n;
     return;
   }
+  if (w[0] == "back" && w.size() == 6) {
+    auto& had = backPackets_[w[1] + " " + w[2] + " " + w[3] + " " + w[4]];
+    if (!resetting_ && had != w[5].toLongLong() && w[4].toInt() == slot_) relayedAt_ = cr::monotonicNow();
+    had = w[5].toLongLong();
+    return;
+  }
   const bool ok = w[0] == "ok";
   if (!ok && w[0] != "err") return;
-  if (w[1] == "start") {
+  if (resetting_ && w[1] != "reset") return;                // answers about the last game
+  if (w[1] == "start" || w[1] == "reset") {
     if (!ok) { problem_ = w.mid(2).join(' ') + "."; return; }
     helperReady_ = true;
-    waiting_ = 0;
-    setState(state_, tr("Setting up routes…"));
-    if (store_->prefs()["gameDns"].toString() == "route") send("dns " + QString(kResolver));
-    for (const auto& r : routes_) if (!r.setup.isEmpty()) { send(r.setup); ++waiting_; }
-    const auto lines = cr::uplinks();
-    if (!compareOnly_ && !lines.empty() && lines[0].wireless && store_->prefs()["wifiPower"].toBool()) send("wifi " + QString::fromStdString(lines[0].device));
-    if (!compareOnly_) adopt();      // a match joined while CandyRoute measures can be moved later
-    if (!waiting_) measure();
+    resetting_ = false;
+    applied_ = 0;                                           // it starts with everything on the normal route
+    if (wanted_) configure();
   } else if (w[1] == "wg" || w[1] == "uplink") {
     if (Route* r = route(w.value(2).toInt())) {
       r->ready = ok;
@@ -327,11 +417,21 @@ void Optimizer::helperLine(const QString& line) {
     if (waiting_ <= 0) {                     // set up again while a game runs
       if (ok) { if (w.value(2).toInt() == slot_ && slot_) send("route " + QString::number(slot_)); probe(store_->prefs()["probeRate"].toDouble()); }
     } else if (--waiting_ == 0) state_ == "active" ? probe(store_->prefs()["probeRate"].toDouble()) : measure();
+  } else if (w[1] == "route" && ok) {
+    applied_ = w.value(2).toInt();
+  } else if (w[1] == "move" && ok) {
+    applied_ = w.value(2).toInt();
+  } else if (w[1] == "verify") {
+    if (Route* r = route(w.value(2).toInt())) {
+      r->verified = ok ? cr::monotonicNow() : -1e9;
+      r->proof = ok ? QString() : w.mid(3).join(' ');
+      look();
+    }
   } else if (w[1] == "flows") {
     readFlows();
   } else if (!ok) {
     store_->note(tr("Helper: %1").arg(w.mid(1).join(' ')));
-    if (w[1] == "route" || w[1] == "move") { slot_ = 0; problem_ = tr("The route couldn't be changed: %1").arg(w.mid(2).join(' ')); emit stateChanged(); }
+    if (w[1] == "route" || w[1] == "move") { slot_ = 0; applied_ = -1; problem_ = tr("The route couldn't be changed: %1").arg(w.mid(2).join(' ')); emit stateChanged(); }
   }
 }
 
@@ -340,26 +440,44 @@ void Optimizer::helperGone() {
   const int code = helper_->error() == QProcess::FailedToStart ? 127 : helper_->exitCode();
   helper_->deleteLater();
   helper_ = nullptr;
-  if (state_ == "stopping") { setState("idle", {}); emit finished(); return; }
+  const bool cut = resetting_;
+  resetting_ = false;
+  applied_ = -1;
+  if (state_ == "stopping") {
+    const QString next = next_;
+    next_.clear();
+    helperReady_ = false;
+    setState("idle", {});
+    emit finished();
+    if (!next.isEmpty() && state_ == "idle") begin(next, false);
+    return;
+  }
   if (state_ == "idle") return;
+  if (cut) { helperReady_ = false; if (wanted_) startHelper(); return; }
   if (!helperReady_) {   // no permission, or it isn't installed: direct still works
     if (problem_.isEmpty())
       problem_ = code == 126 || code == 127 ? tr("Without permission CandyRoute can only measure your normal connection.") : tr("The route helper couldn't start.");
     store_->note(problem_);
-    for (auto& r : routes_) if (r.slot) { r.ready = false; r.error = tr("Not set up"); }
-    slot_ = 0;
-    if (state_ == "starting") measure(); else { probe(store_->prefs()["probeRate"].toDouble()); emit stateChanged(); }
+    denied_ = true;
+    if (wanted_) refused();
     return;
   }
+  helperReady_ = false;
   // It stopped by itself. Starting it again first cleans up, then sets the routes up again.
   slot_ = 0;
   adopted_.clear();
   selector_.switched(cr::monotonicNow());
-  for (auto& r : routes_) if (r.slot) r.ready = false;
-  if (restarted_) { problem_ = tr("The route helper stopped twice, so your normal connection is used."); store_->say(problem_); probe(store_->prefs()["probeRate"].toDouble()); emit stateChanged(); return; }
+  for (auto& r : routes_) if (r.slot) { r.ready = false; r.verified = r.checked = -1e9; }
+  if (restarted_) { problem_ = tr("The route helper stopped twice, so your normal connection is used."); broken_ = true; store_->say(problem_); probe(store_->prefs()["probeRate"].toDouble()); emit stateChanged(); return; }
   restarted_ = true;
   store_->say(tr("The route helper stopped. Starting it again…"));
   startHelper();
+}
+
+void Optimizer::refused() {
+  for (auto& r : routes_) if (r.slot) { r.ready = false; r.error = tr("Not set up"); }
+  slot_ = 0;
+  if (state_ == "starting") measure(); else { probe(store_->prefs()["probeRate"].toDouble()); look(); emit stateChanged(); }
 }
 
 // ---- measuring ------------------------------------------------------------------
@@ -372,7 +490,7 @@ void Optimizer::probe(double rate) {
         if (!to || r.key / 100 != epoch_) return;   // measured an earlier target
         to->window.add({r.t, r.rtt});
         if (!r.error.empty() && to->error.isEmpty() && !to->window.summary(5).received) to->error = QString::fromStdString(r.error);
-        if (r.rtt >= 0) to->error.clear();
+        if (r.rtt >= 0) { to->error.clear(); to->heard = cr::monotonicNow(); }
         if (state_ != "active") return;
         to->series.push_back(r.rtt);
         if (to->series.size() > 300) to->series.erase(to->series.begin(), to->series.begin() + 60);
@@ -389,7 +507,7 @@ void Optimizer::measure() {
   for (auto& r : routes_) { r.window.clear(); r.series.clear(); }
   ++epoch_;
   phaseStart_ = cr::monotonicNow();
-  setState("measuring", routes_.size() > 1 ? tr("Measuring every route to the %1…").arg(target_.text) : tr("Measuring your connection to the %1…").arg(target_.text));
+  setState("measuring", routes_.size() > 1 ? tr("Measuring every route to %1…").arg(where()) : tr("Measuring your connection to %1…").arg(where()));
   probe(kCompareRate);
   tick_.start();
   const int run = run_;
@@ -412,8 +530,15 @@ std::vector<cr::RouteView> Optimizer::onlyServers(const std::vector<cr::RouteVie
   return v.empty() ? all : v;
 }
 
-std::vector<cr::RouteView> Optimizer::withCurrent(const std::vector<cr::RouteView>& all) const {
+// In strict mode the normal connection is no way out for the game.
+std::vector<cr::RouteView> Optimizer::eligible(const std::vector<cr::RouteView>& all) const {
   auto v = onlyServers(all);
+  if (strict() && routes_.size() > 1 && !denied_ && !broken_) std::erase_if(v, [](const cr::RouteView& r) { return r.slot == 0; });
+  return v;
+}
+
+std::vector<cr::RouteView> Optimizer::withCurrent(const std::vector<cr::RouteView>& all) const {
+  auto v = eligible(all);
   if (std::none_of(v.begin(), v.end(), [this](const auto& r) { return r.slot == slot_; }))
     for (const auto& r : all) if (r.slot == slot_) v.push_back(r);
   return v;
@@ -427,10 +552,11 @@ void Optimizer::decide() {
       measure();
       return;
     }
-    problem_ = tr("Nothing answered: neither your normal connection nor any other route reached the %1.").arg(target_.text);
-    end(problem_);
+    tryAgain(tr("Nothing answered: neither your normal connection nor any other route reached %1.").arg(where()));
     return;
   }
+  waiting4net_ = false;
+  if (!denied_) problem_.clear();
   cr::Decision d = selector_.choose(v);
   if (compareOnly_) {
     end(QString::fromStdString(d.reason));
@@ -439,6 +565,14 @@ void Optimizer::decide() {
   if (!d.slot && onlyServers(v).size() < v.size()) {
     d = selector_.choose(onlyServers(v));
     d.reason = tr("You asked for a server always. This one is the quickest now.").toStdString();
+  }
+  if (!d.slot && strict()) {
+    const auto only = eligible(v);
+    if (!only.empty()) {
+      d = selector_.choose(only);
+      if (!d.slot) d.slot = only.front().slot;               // it doesn't answer yet; the game waits for it all the same
+      d.reason = tr("You asked for a relay always. This one is the best now.").toStdString();
+    }
   }
   const QString want = library_->profile(game_)["route"].toString();
   if (want == "direct") { d = {0, "The game's profile says direct.", false}; pinned_ = true; }
@@ -483,15 +617,29 @@ void Optimizer::tick() {
   if (state_ != "active") return;
   const bool mayChoose = !pinned_ && store_->prefs()["autoSwitch"].toBool() && library_->profile(game_)["autoSwitch"].toBool();
   if (auto d = selector_.evaluate(now, slot_, withCurrent(views(20))); d && (d->failover || mayChoose)) switchTo(*d, false);
-  if (mayChoose && store_->prefs()["serverAlways"].toBool() && now - switchedAt_ >= store_->prefs()["cooldownSec"].toDouble()) {
+  if (strict() && !slot_ && !broken_ && !denied_) {          // the helper had to start again
+    auto v = eligible(views(20));
+    std::erase_if(v, [](const cr::RouteView& r) { return !r.recent.received || r.silentFor >= 4; });
+    if (!v.empty()) {
+      auto d = selector_.choose(v);
+      if (!d.slot) d.slot = v.front().slot;
+      d.reason = tr("You asked for a relay always.").toStdString();
+      d.failover = gameSeen_;
+      switchTo(d, false);
+    }
+  }
+  if (mayChoose && !strict() && store_->prefs()["serverAlways"].toBool() && now - switchedAt_ >= store_->prefs()["cooldownSec"].toDouble()) {
     const auto all = views(20), v = onlyServers(all);       // back to a server, once one answers again
     const Route* on = route(slot_);
     if (v.size() < all.size() && on && on->server.isEmpty()) { auto d = selector_.choose(v); d.reason = tr("A server answers again.").toStdString(); switchTo(d, false); }
   }
-  if (ticks_ % 2 == 0) adopt();
+  if (ticks_ % 2 == 0 || !gameSeen_) adopt();                // a launch should be noticed at once
   if (ticks_ % 3 == 0) askAgain();
   if (state_ != "active") return;
-  if (ticks_ % 5 == 0) { if (helper_ && helperReady_ && !adopted_.empty()) send("flows"); else readFlows(); }
+  if (!gameSeen_ && helperReady_ && !watch_.isActive()) watch_.start();
+  verify();
+  look();
+  if (ticks_ % (gameSeen_ && phase_ == "detected" ? 2 : 5) == 0) { if (helper_ && helperReady_ && !adopted_.empty()) send("flows"); else readFlows(); }
   if (ticks_ % 5 == 1 || sideBySide_.isEmpty())
     sideBySide_ = {{"direct", numbers(directAll_.summary())}, {"used", numbers(usedAll_.summary())}, {"seconds", int(now - startedMono_)}, {"switches", switches_}};
   emit measured();
@@ -506,18 +654,47 @@ void Optimizer::adopt() {
     if (!gameSeen_) return;
     if (goneSince_ < 0) goneSince_ = now;
     if (now - goneSince_ >= 8) {
-      gameSeen_ = false;
-      emit stateChanged();
-      if (store_->prefs()["stopOnExit"].toBool()) end(tr("The game was closed."));
+      if (const auto p = store_->prefs(); p["autoRoute"].toBool() ? p["afterGame"].toString() == "stop" : p["stopOnExit"].toBool()) end(tr("The game was closed.")); else rest();
     }
     return;
   }
   goneSince_ = -1;
-  if (!gameSeen_) { gameSeen_ = true; store_->note(tr("The game is running.")); emit stateChanged(); }
+  if (!gameSeen_) {
+    gameSeen_ = true;
+    store_->note(tr("The game is running."));
+    if (state_ == "active" && store_->prefs()["autoRoute"].toBool()) {      // the report is about the game, not about the hours before it
+      directAll_.clear(); usedAll_.clear(); sideBySide_.clear();
+      switches_ = 0;
+      startedMono_ = now;
+      startedAt_ = QDateTime::currentDateTime().toString(Qt::ISODate);
+    }
+    look();
+    emit stateChanged();
+  }
   if (!helper_ || !helperReady_) return;
   QString line;
+  std::erase_if(adopted_, [&](int p) { return std::find(pids.begin(), pids.end(), p) == pids.end(); });      // the number may come back as another process
+  const bool first = adopted_.empty();
   for (const int p : pids) if (adopted_.insert(p).second) line += " " + QString::number(p);
-  if (!line.isEmpty()) send("game" + line);
+  if (line.isEmpty()) return;
+  send("game" + line);
+  if (first && slot_ && strict()) send("move " + QString::number(slot_));   // nothing it opened a moment ago stays outside
+}
+
+// The game was closed. Its route stays, ready for the next time.
+void Optimizer::rest() {
+  saveSession();
+  store_->note(tr("The game was closed. Its route stays ready."));
+  gameSeen_ = false;
+  goneSince_ = -1;
+  matchSlot_ = -1;
+  relayedAt_ = strayAt_ = -1e9;
+  adopted_.clear(); flowPackets_.clear(); flowRate_.clear(); checked_.clear();
+  switches_ = 0;
+  if (target_.ip != base_.ip) retarget(base_);
+  look();
+  emit stateChanged();
+  redo_.start();
 }
 
 QString Optimizer::matchOn() const {
@@ -532,13 +709,20 @@ void Optimizer::readFlows() {
   if (helper_ && helperReady_ && !adopted_.empty()) {
     QString best;
     qint64 rate = 0;
+    const double now = cr::monotonicNow(), seconds = std::clamp(now - flowsAt_, 1.0, 10.0);
+    flowsAt_ = now;
     for (const auto& [k, n] : flowRate_) {
       const qint64 weight = k.contains(" udp ") ? n * 1000 : n;
       const int port = k.section(' ', 2, 2).toInt();
-      if (n >= 40 && weight > rate && port != 53 && port != 443) { best = k; rate = weight; }   // 443: launchers, voice, telemetry
+      if (n >= 8 * seconds && weight > rate && port != 53 && port != 443) { best = k; rate = weight; }   // 443: launchers, voice, telemetry
+    }
+    for (const auto& [k, n] : flowRate_) {
+      const int on = k.section(' ', 3).toInt(), port = k.section(' ', 2, 2).toInt();
+      if (n >= 2 * seconds && on != slot_ && port != 53 && port != 443) strayAt_ = now;
     }
     const int on = best.isEmpty() ? -1 : best.section(' ', 3).toInt();
-    if (on != matchSlot_) { matchSlot_ = on; emit stateChanged(); }
+    flowRate_.clear();                                      // a connection that is gone isn't listed again
+    if (on != matchSlot_) { matchSlot_ = on; look(); emit stateChanged(); }
     if (!best.isEmpty() && target_.kind != "custom") checkServer(best.section(' ', 0, 0).toStdString(), best.section(' ', 2, 2).toInt(), best.contains(" udp "));
     return;
   }
@@ -569,7 +753,7 @@ void Optimizer::checkServer(const std::string& ip, int port, bool udp) {
     return t;
   }, [this, run](const Target& t) {
     if (run != run_ || state_ != "active") return;
-    if (t.ip.empty()) { store_->note(tr("That server doesn't answer measurements, so the %1 stays the reference.").arg(target_.text)); return; }
+    if (t.ip.empty()) { store_->note(tr("That server doesn't answer measurements, so %1 stays the reference.").arg(where())); return; }
     retarget(t);
   });
 }
@@ -579,7 +763,7 @@ void Optimizer::retarget(const Target& t) {
   store_->note(tr("Now measuring to the %1 (%2).").arg(t.text, QString::fromStdString(t.ip)));
   target_ = t;
   ++epoch_;
-  status_ = tr("Found the server your game uses. Comparing the routes to it.");
+  status_ = t.kind == base_.kind && t.ip == base_.ip ? QString() : tr("Found the server your game uses. Comparing the routes to it.");
   for (auto& r : routes_) { r.window.clear(); r.series.clear(); }
   directAll_.clear(); usedAll_.clear(); sideBySide_.clear();
   startedMono_ = cr::monotonicNow();
@@ -590,7 +774,7 @@ void Optimizer::retarget(const Target& t) {
 
 // ---- the end ------------------------------------------------------------------------
 
-void Optimizer::stop() { if (state_ != "idle" && state_ != "stopping") end(tr("Stopped.")); }
+void Optimizer::stop() { next_.clear(); if (state_ != "idle" && state_ != "stopping") end(tr("Stopped.")); }
 
 void Optimizer::end(const QString& why) {
   if (state_ == "active") saveSession();
@@ -599,13 +783,14 @@ void Optimizer::end(const QString& why) {
   store_->note(why);
   if (compareOnly_ && problem_.isEmpty()) status_ = why;
   ++run_;                                  // answers still under way are ignored
+  waiting4net_ = wanted_ = denied_ = broken_ = wasReady_ = false;
   slot_ = 0;
   gameSeen_ = false;
   emit measured();
   if (helper_) {
     setState("stopping", tr("Putting your network back…"));
     helper_->closeWriteChannel();
-    if (!helperReady_) helper_->terminate();   // still asking for the password: take the question back
+    if (!helperReady_ && !resetting_) helper_->terminate();   // still asking for the password: take the question back
   } else {
     setState("idle", compareOnly_ ? why : QString());
     emit finished();
@@ -613,6 +798,7 @@ void Optimizer::end(const QString& why) {
 }
 
 void Optimizer::saveSession() {
+  if (!gameSeen_ && store_->prefs()["autoRoute"].toBool()) return;   // it was only waiting
   const auto d = directAll_.summary(), u = usedAll_.summary();
   if (d.sent < 20 && u.sent < 20) return;   // too short to mean anything
   const Route* r = route(slot_);

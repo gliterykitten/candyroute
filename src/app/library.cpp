@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSet>
+#include <QStandardPaths>
 #include <QUrl>
 
 #include <algorithm>
@@ -46,7 +47,14 @@ QString cover(const QString& root, int app) {
   return {};
 }
 
-const QVariantMap kProfile = {{"region", ""}, {"server", ""}, {"method", "auto"}, {"port", 443}, {"route", "auto"}, {"autoSwitch", true}, {"favorite", false}};
+// The same game in two shops: "Rocket League®" and "Rocket League"
+QString plain(const QString& name) {
+  QString out;
+  for (const QChar c : name.toLower().normalized(QString::NormalizationForm_KD)) if (c.isLetterOrNumber() && c != QChar(0x2122)) out += c;
+  return out;
+}
+
+const QVariantMap kProfile = {{"area", ""}, {"region", ""}, {"server", ""}, {"method", "auto"}, {"port", 443}, {"route", "auto"}, {"autoSwitch", true}, {"favorite", false}};
 
 }  // namespace
 
@@ -88,22 +96,85 @@ void Library::rescan() {
     for (const QString& d : dirs)
       for (const QString& f : QDir(d).entryList({"appmanifest_*.acf"}, QDir::Files)) {
         int app = 0;
-        QString name;
+        QString name, folder;
         for (const auto& [k, v] : vdf(d + "/" + f)) {
           if (k == "appid" && !app) app = v.toInt();
           if (k == "name" && name.isEmpty()) name = v;
+          if (k == "installdir" && folder.isEmpty()) folder = v;
         }
         if (!app || name.isEmpty() || tool.match(name).hasMatch()) continue;
-        if (bySteam.contains(app)) { list_[bySteam[app]].installed = true; continue; }
+        const QString dir = folder.isEmpty() ? QString() : QDir::cleanPath(d + "/common/" + folder).toLower();
+        if (bySteam.contains(app)) { auto& g = list_[bySteam[app]]; g.installed = true; g.from = "Steam"; if (!dir.isEmpty()) g.dirs << dir; continue; }
         Game g;
-        g.id = "steam-" + QString::number(app); g.name = name; g.steam = app; g.installed = true;
+        g.id = "steam-" + QString::number(app); g.name = name; g.steam = app; g.installed = true; g.from = "Steam";
+        if (!dir.isEmpty()) g.dirs << dir;
         if (ids.contains(g.id)) continue;
         ids << g.id;
         bySteam[app] = int(list_.size());
         list_ << g;
       }
   }
+  scanHeroic();
+  scanLutris();
   build();
+}
+
+// A game a launcher has: one that is in the list already, or a new one.
+void Library::addInstalled(const QString& id, const QString& name, const QString& from, const std::function<void(Game&)>& fill) {
+  const QString key = plain(name);
+  if (key.isEmpty()) return;
+  Game* g = nullptr;
+  for (auto& x : list_) if (x.id == id || plain(x.name) == key) { g = &x; break; }
+  if (!g) { list_ << Game{}; g = &list_.last(); g->id = id; g->name = name.left(80); }
+  g->installed = true;
+  if (g->from.isEmpty()) g->from = from;
+  fill(*g);
+}
+
+void Library::scanHeroic() {
+  for (const QString& root : {QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/heroic", QDir::homePath() + "/.var/app/com.heroicgameslauncher.hgl/config/heroic"}) {
+    if (!QFileInfo::exists(root)) continue;
+    const auto add = [this](const QString& app, const QString& name, const QString& dir, const QString& shop) {
+      if (app.isEmpty() || name.isEmpty()) return;
+      addInstalled("heroic-" + app, name, shop, [&](Game& g) { g.heroic = app; if (dir.count('/') > 1 && !dir.startsWith("/usr/") && QDir::cleanPath(dir) != QDir::homePath()) g.dirs << QDir::cleanPath(dir).toLower(); });   // never a folder that holds everything
+    };
+    const auto epic = Store::readJson(root + "/legendaryConfig/legendary/installed.json").toObject();
+    for (auto it = epic.begin(); it != epic.end(); ++it) add(it.key(), it->toObject()["title"].toString(), it->toObject()["install_path"].toString(), "Epic, in Heroic");
+    // GOG and Amazon keep the names somewhere else
+    QHash<QString, QString> names;
+    for (const auto& v : Store::readJson(root + "/store_cache/gog_library.json").toObject()["games"].toArray()) names[v.toObject()["app_name"].toString()] = v.toObject()["title"].toString();
+    for (const auto& v : Store::readJson(root + "/nile_config/nile/library.json").toArray()) names[v.toObject()["product"].toObject()["id"].toString()] = v.toObject()["product"].toObject()["title"].toString();
+    const auto named = [&names](const QString& app, const QString& dir) { return names.value(app).isEmpty() ? QFileInfo(QDir::cleanPath(dir)).fileName() : names.value(app); };
+    for (const auto& v : Store::readJson(root + "/gog_store/installed.json").toObject()["installed"].toArray()) {
+      const auto o = v.toObject();
+      if (!o["is_dlc"].toBool()) add(o["appName"].toString(), named(o["appName"].toString(), o["install_path"].toString()), o["install_path"].toString(), "GOG, in Heroic");
+    }
+    for (const auto& v : Store::readJson(root + "/nile_config/nile/installed.json").toArray()) add(v.toObject()["id"].toString(), named(v.toObject()["id"].toString(), v.toObject()["path"].toString()), v.toObject()["path"].toString(), "Amazon, in Heroic");
+    for (const auto& v : Store::readJson(root + "/sideload_apps/library.json").toObject()["games"].toArray()) {
+      const auto o = v.toObject();
+      const QString exe = QDir::cleanPath(o["install"].toObject()["executable"].toString()).toLower();
+      if (o["is_installed"].toBool() && !o["app_name"].toString().isEmpty()) addInstalled("heroic-" + o["app_name"].toString(), o["title"].toString(), "Heroic", [&](Game& g) { g.heroic = o["app_name"].toString(); if (exe.startsWith('/')) g.files << exe; });
+    }
+  }
+}
+
+// One file per game, "<name>-<number>.yml", which says what to start.
+void Library::scanLutris() {
+  static const QRegularExpression file("^(.+)-\\d+\\.yml$"), exe("^  exe:\\s*(.+?)\\s*$", QRegularExpression::MultilineOption);
+  QSet<QString> seen;
+  for (const QString& dir : {QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/lutris/games", QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/lutris/games",
+                             QDir::homePath() + "/.var/app/net.lutris.Lutris/config/lutris/games", QDir::homePath() + "/.var/app/net.lutris.Lutris/data/lutris/games"})
+    for (const QFileInfo& i : QDir(dir).entryInfoList({"*.yml"}, QDir::Files)) {
+      const QString slug = file.match(i.fileName()).captured(1);
+      QFile f(i.filePath());
+      if (slug.isEmpty() || seen.contains(slug) || i.size() > (1 << 20) || !f.open(QIODevice::ReadOnly)) continue;
+      seen << slug;
+      QString path = exe.match(QString::fromUtf8(f.readAll())).captured(1);
+      if (path.size() > 1 && (path[0] == '"' || path[0] == '\'') && path.back() == path[0]) path = path.mid(1, path.size() - 2);
+      QStringList words = slug.split('-', Qt::SkipEmptyParts);
+      for (QString& w : words) w[0] = w[0].toUpper();
+      addInstalled("lutris-" + slug, words.join(' '), "Lutris", [&](Game& g) { if (path.startsWith('/')) g.files << QDir::cleanPath(path).toLower(); });
+    }
 }
 
 void Library::build() {
@@ -116,7 +187,7 @@ void Library::build() {
     return x != y ? x < y : a.name.compare(b.name, Qt::CaseInsensitive) < 0;
   });
   for (const Game& g : sorted)
-    games_ << QVariantMap{{"id", g.id}, {"name", g.name}, {"note", g.note}, {"steam", g.steam}, {"installed", g.installed}, {"custom", g.custom},
+    games_ << QVariantMap{{"id", g.id}, {"name", g.name}, {"note", g.note}, {"steam", g.steam}, {"installed", g.installed}, {"from", g.from}, {"custom", g.custom},
                           {"cover", g.installed ? cover(root, g.steam) : QString()}, {"favorite", rank(g) == 0}, {"exe", g.exe.join(", ")}};
   emit gamesChanged();
 }
@@ -190,7 +261,7 @@ QVariantList Library::runningPrograms() const {
 
 QString Library::launch(const QString& id) const {
   const int app = game(id).value("steam").toInt();
-  if (!app) return tr("Start the game yourself; CandyRoute will notice it.");
+  if (!app) return tr("Start the game from its launcher; CandyRoute notices it.");
   return QDesktopServices::openUrl(QUrl("steam://rungameid/" + QString::number(app))) ? QString() : tr("Steam couldn't be opened.");
 }
 
@@ -204,17 +275,29 @@ QString Library::regionName(const QString& id) const {
 }
 
 bool Library::isGame(const Game& g, const cr::Proc& p) const {
+  if (cr::isLauncher(p) || cr::isWinePart(p)) return false;
   if (g.steam && p.steamApp == g.steam) return true;
+  if (p.steamApp && g.steam) return false;                       // Steam says it is another game
+  if (!g.heroic.isEmpty() && p.heroic == g.heroic.toStdString()) return true;
+  if (!p.title.empty() && plain(QString::fromStdString(p.title)) == plain(g.name)) return true;
+  for (const QString& d : g.dirs) {
+    const std::string dir = d.toStdString();
+    if (p.install == dir || std::any_of(p.paths.begin(), p.paths.end(), [&](const std::string& x) { return x.size() > dir.size() && x.compare(0, dir.size(), dir) == 0 && x[dir.size()] == '/'; })) return true;
+  }
+  if (std::any_of(p.paths.begin(), p.paths.end(), [&](const std::string& x) { return g.files.contains(QString::fromStdString(x)); })) return true;
   if (!g.args.isEmpty() && p.cmdline.find(g.args.toStdString()) != std::string::npos) return true;
   return std::any_of(p.names.begin(), p.names.end(), [&](const std::string& n) { return g.exe.contains(QString::fromStdString(n)); });
 }
 
 std::vector<int> Library::pids(const QString& id) {
-  std::vector<int> out;
   for (const Game& g : list_)
-    if (g.id == id)
-      for (const auto& p : scanner_.scan()) if (isGame(g, p)) out.push_back(p.pid);
-  return out;
+    if (g.id == id) {
+      std::vector<int> found;
+      const auto& all = scanner_.scan();
+      for (const auto& p : all) if (isGame(g, p)) found.push_back(p.pid);
+      return cr::wholeGame(all, found);
+    }
+  return {};
 }
 
 void Library::watch(bool on) {

@@ -245,6 +245,7 @@ static void clicks(Ui& ui) {
   Store& s = ui.shell.store;
   Look& l = ui.shell.look;
   where = "clicks";
+  s.setPref("autoRoute", false);      // a click on a game would really set up routes here; tests/net/test_auto.sh does that
   const QHash<QString, QString> names = {{"dashboard", "Dashboard"}, {"games", "Games"}, {"profile", "Game profile"}, {"optimization", "Optimization"}, {"servers", "Servers"}, {"routes", "Routes"}, {"statistics", "Statistics"},
       {"diagnostics", "Diagnostics"}, {"log", "Log"}, {"typography", "Typography"}, {"colors", "Colors"}, {"themes", "Themes"}, {"backgrounds", "Backgrounds"}, {"frames", "Frames"}, {"appearance", "UI Appearance"}, {"layout", "Layout"}, {"effects", "Effects"}, {"presets", "Presets"}, {"sliders", "Sliders"}, {"privacy", "Privacy"}, {"settings", "Settings"}, {"about", "About"}};
   for (const auto& p : kPages) { ui.click(names[p]); expect(ui.win->property("page") == p, "the sidebar didn't open " + p); }
@@ -272,10 +273,12 @@ static void clicks(Ui& ui) {
     const bool was = on(); ui.click(name); expect(on() != was, name + " doesn't switch"); if (name.startsWith("Open")) { ui.look("clicks settings"); ui.inspect(); } ui.click(name); expect(on() == was, name + " doesn't switch back");
   }
   ui.go("optimization");
-  for (const auto& [name, key] : QList<QPair<QString, QString>>{{"Compare every internet connection", "useLines"}, {"Keep Wi-Fi awake while optimizing", "wifiPower"}, {"Start when a game starts", "autoStart"}, {"Stop when the game closes", "stopOnExit"}, {"Switch while playing", "autoSwitch"}}) {
+  for (const auto& [name, key] : QList<QPair<QString, QString>>{{"Compare every internet connection", "useLines"}, {"Keep Wi-Fi awake while optimizing", "wifiPower"}, {"Start when a game starts", "autoStart"}, {"Stop when the game closes", "stopOnExit"}, {"Switch while playing", "autoSwitch"}, {"Prepare the route when I pick a game", "autoRoute"}, {"Never let the game around its relay", "strict"}}) {
     const bool was = s.prefs()[key].toBool();
     ui.click(name); expect(s.prefs()[key].toBool() != was, name + " didn't toggle");
   }
+  ui.click("Disconnect"); expect(s.prefs()["afterGame"] == "stop", "what happens when the game closes didn't change"); ui.look("clicks optimization"); ui.inspect();
+  s.setPref("autoRoute", false); s.setPref("strict", false); s.setPref("stopOnExit", true); ui.settle();
   for (const auto& [name, key] : QList<QPair<QString, QString>>{{"Length of the comparison", "compareSec"}, {"Measurements while playing", "probeRate"}, {"Better by at least, milliseconds", "minGainMs"}, {"Better by at least, percent", "minGainPct"}, {"Better for this long", "holdSec"}, {"Pause between switches", "cooldownSec"}}) {
     ui.click(name, 0.05); const int low = s.prefs()[key].toInt(); ui.click(name, 0.6);
     expect(s.prefs()[key].toInt() > low, name + " didn't move");
@@ -381,7 +384,7 @@ static void clicks(Ui& ui) {
   ui.click("Reset", 0.5, ui.page()); expect(s.prefs()["region"].toString() != "ap-northeast-1", "network settings weren't reset");
 
   // Optimize, the real thing without relays, to a port on this computer.
-  s.setPref("compareSec", 5); s.setPref("useLines", false); s.setPref("wifiPower", false);
+  s.setPref("compareSec", 5); s.setPref("useLines", false); s.setPref("wifiPower", false); s.setPref("autoRoute", false);
   l.restoreDefaults(); l.apply();
   for (const auto& [k, v] : QList<QPair<QString, QVariant>>{{"server", "127.0.0.1"}, {"method", "tcp"}, {"port", 9}}) ui.shell.library.setProfile("rocket-league", k, v);
   ui.go("dashboard"); ui.click("Optimize");
@@ -407,7 +410,7 @@ static void network(Ui& ui) {
 
   s.removeRelay(s.relays()[0].toMap()["id"].toString());
   expect(s.addRelayFile(QUrl::fromLocalFile(world + "/relay.conf")).isEmpty(), "the relay file wasn't accepted");
-  for (const auto& [k, v] : QVariantMap{{"compareSec", 6}, {"holdSec", 5}, {"cooldownSec", 10}, {"minGainMs", 5}, {"minGainPct", 10}, {"useLines", true}, {"wifiPower", false}, {"stopOnExit", true}, {"probeRate", 4}}.asKeyValueRange()) s.setPref(k, v);
+  for (const auto& [k, v] : QVariantMap{{"compareSec", 6}, {"holdSec", 5}, {"cooldownSec", 10}, {"minGainMs", 5}, {"minGainPct", 10}, {"useLines", true}, {"wifiPower", false}, {"stopOnExit", true}, {"probeRate", 4}, {"autoRoute", false}}.asKeyValueRange()) s.setPref(k, v);
   expect(lib.addGame("Test Arena", "crgame").isEmpty(), "the game wasn't added");
   s.setPref("game", "my-test-arena");
 
@@ -456,6 +459,136 @@ static void network(Ui& ui) {
   QFile f(csv.toLocalFile()); expect(f.open(QIODevice::ReadOnly) && f.readAll().contains("Test Arena"), "the report is empty");
 }
 
+// Automatic routing, inside tests/net/test_auto.sh: a game is picked and nothing
+// else is pressed. Its launcher starts it, like Steam would, outside CandyRoute.
+static void automatic(Ui& ui) {
+  where = "auto";
+  Store& s = ui.shell.store; Library& lib = ui.shell.library; Optimizer& o = ui.shell.optimizer;
+  const QString world = qEnvironmentVariable("WORLD"), here = qEnvironmentVariable("HERE"), steam = QDir::homePath() + "/.local/share/Steam/steamapps";
+  const auto sh = [](const QString& c) { QProcess p; p.start("/bin/sh", {"-c", c}); p.waitForFinished(5000); return QString(p.readAllStandardOutput()).trimmed(); };
+  QStringList seen;
+  const auto look = [&] { if (seen.isEmpty() || seen.last() != o.phase()) seen << o.phase(); };
+  QObject::connect(&o, &Optimizer::stateChanged, ui.win, look);
+  const auto until = [&](const QString& what, int ms, const std::function<bool()>& f) { const bool ok = QTest::qWaitFor(f, ms); printf("  %s  %s\n", ok ? "ok  " : "FAIL", qPrintable(what)); fflush(stdout); if (!ok) fail(what + " (" + o.phase() + ", " + o.phaseText() + ", " + o.status() + ", " + o.problem() + "; " + seen.join(" ") + ")"); return ok; };
+  const auto check = [&](const QString& what, bool ok) { return until(what, 0, [ok] { return ok; }); };
+  const auto last = [](const QString& file) { QFile f(file); if (!f.open(QIODevice::ReadOnly)) return QString(); const auto l = QString::fromUtf8(f.readAll()).trimmed().split('\n'); return l.last(); };
+  const auto ready = [&] { return o.phase() == "ready" || o.phase() == "waiting"; };
+  const auto inside = [&](const QString& pattern) {       // how many of those processes are in the game's group, and how many there are
+    int in = 0, all = 0;
+    for (const auto& pid : sh("pgrep -f '" + pattern + "'").split('\n', Qt::SkipEmptyParts)) {
+      QFile f("/proc/" + pid + "/cgroup"), c("/proc/" + pid + "/cmdline");
+      if (!f.open(QIODevice::ReadOnly) || !c.open(QIODevice::ReadOnly) || c.readAll().startsWith("/bin/sh")) continue;
+      ++all; if (f.readAll().contains("candyroute")) ++in;
+    }
+    return std::pair(in, all);
+  };
+  const auto play = [&](const QStringList& args) { auto* p = new QProcess(ui.win); p->start("python3", QStringList{here + "/launch.py"} + args); p->waitForStarted(); return p; };
+  const auto quit = [&](QProcess* p) { sh("pkill -f '" + here + "/[l]aunch.py'; pkill -f 'argv.*[g]ame.py'; [ -n \"$WINEPREFIX\" ] && timeout 4 wineserver -k"); p->waitForFinished(4000); };
+
+  // two games Steam has installed, with their real manifests
+  QDir().mkpath(steam + "/common/Test Arena"); QDir().mkpath(steam + "/common/Windows Arena");
+  for (const auto& [id, name] : {std::pair{"4242", "Test Arena"}, {"4343", "Windows Arena"}}) { QFile f(steam + "/appmanifest_" + id + ".acf"); if (f.open(QIODevice::WriteOnly)) f.write(QString("\"AppState\"\n{\n\t\"appid\"\t\t\"%1\"\n\t\"name\"\t\t\"%2\"\n\t\"installdir\"\t\t\"%2\"\n}\n").arg(id, name).toUtf8()); }
+  lib.rescan();
+  s.removeRelay(s.relays()[0].toMap()["id"].toString());
+  for (const auto& [k, v] : QVariantMap{{"compareSec", 5}, {"holdSec", 5}, {"cooldownSec", 10}, {"minGainMs", 5}, {"minGainPct", 10}, {"useLines", false}, {"wifiPower", false}, {"probeRate", 4}, {"autoRoute", true}, {"game", ""}}.asKeyValueRange()) s.setPref(k, v);
+  for (const char* id : {"steam-4242", "steam-4343"}) lib.setProfile(id, "server", "203.0.113.10");
+  QProcess other;                                        // plays the whole time and must never leave the normal connection
+  QString others;
+  QObject::connect(&other, &QProcess::readyReadStandardOutput, [&] { others += other.readAllStandardOutput(); });
+  other.start("python3", {"-u", here + "/game.py", "client"});
+  ui.go("dashboard"); ui.settle(200); check("Selecting Game", o.phaseName() == "Selecting Game"); ui.look("auto selecting"); ui.inspect();
+
+  printf("== without a relay\n");
+  ui.go("games"); ui.settle(200); ui.click("Test Arena");
+  check("a click on the game is enough", o.state() != "idle" && ui.win->property("page") == "dashboard");
+  if (!until("nothing to prepare, and it says so", 20000, [&] { return o.phase() == "none"; })) return;
+  ui.settle(4000); check("never called ready", !seen.contains("ready") && !seen.contains("waiting") && !seen.contains("preparing")); ui.look("auto none"); ui.inspect();
+
+  printf("== a relay\n");
+  seen.clear();
+  expect(s.addRelayFile(QUrl::fromLocalFile(world + "/relay.conf")).isEmpty(), "the relay file wasn't accepted");
+  if (!until("the relay is prepared by itself", 40000, ready)) return;
+  look();
+  check("in this order: " + seen.join(", "), seen.indexOf("choosing") >= 0 && seen.indexOf("preparing") > seen.indexOf("choosing") && seen.indexOf("ready") > seen.indexOf("preparing"));
+  check("before any game runs", !o.gameSeen() && o.slot() == 1 && o.relay()["verified"].toBool());
+  ui.settle(300); ui.look("auto ready"); ui.inspect();
+  const QString helper = sh("pgrep -x candyroute-help");
+  until("Waiting for Game Launch", 8000, [&] { return o.phaseName() == "Waiting for Game Launch"; }); ui.look("auto waiting"); ui.inspect();
+  for (const QSize z : {QSize(860, 580), QSize(1700, 1000)}) { ui.win->resize(z); ui.settle(200); ui.look(QString("auto waiting %1").arg(z.width())); ui.inspect(); }
+  ui.win->resize(1240, 800);
+
+  printf("== started by Steam\n");
+  seen.clear();
+  auto* p = play({"steam", "4242", steam + "/common/Test Arena", world + "/a"});
+  until("Game Detected", 8000, [&] { return seen.contains("detected"); });
+  until("its first match goes through the relay", 8000, [&] { return last(world + "/a").startsWith("10.9.0.1="); });
+  until("so does its second process, which Steam didn't mark", 5000, [&] { return last(world + "/a.child").startsWith("10.9.0.1="); });
+  { QFile f(world + "/a"), c(world + "/a.child"); check("from its first packet, though it plays 0.3 s after its start", f.open(QIODevice::ReadOnly) && c.open(QIODevice::ReadOnly) && !f.readAll().contains("192.0.2.2=") && !c.readAll().contains("192.0.2.2=")); }
+  until("Game Traffic Optimized", 12000, [&] { return o.phaseName() == "Game Traffic Optimized"; });
+  { const auto g = inside("argv.*game.py"), st = inside("steam-client"); check(QString("%1 of %2 game processes are routed, Steam itself is not").arg(g.first).arg(g.second), g.first == 2 && g.second == 2 && st.first == 0 && st.second > 0); }
+  check("another program stays direct", !others.contains("10.9.0.1=") && others.contains("192.0.2.2="));
+  ui.settle(300); ui.look("auto optimized"); ui.inspect();
+  expect(!o.select("steam-4343") && o.game() == "steam-4242" && s.prefs()["game"] == "steam-4242", "another game took over in the middle of this one");
+
+  printf("== interruptions\n");
+  seen.clear();
+  sh("ip link set eth0 down"); until("no internet: Reconnecting", 12000, [&] { return o.phase() == "reconnecting"; }); ui.look("auto reconnecting"); ui.inspect();
+  ui.settle(3000); sh("ip link set eth0 up; ip route add default via 192.0.2.1");
+  until("back by itself", 40000, [&] { return o.phase() == "optimized" && last(world + "/a").startsWith("10.9.0.1="); });
+  sh("ip -n cr-relay link set crrelay down");
+  until("a dead relay: the match goes on directly", 15000, [&] { return last(world + "/a").startsWith("192.0.2.2=") && o.phase() == "reconnecting"; });
+  sh("ip -n cr-relay link set crrelay up");
+  until("and the relay is used again", 45000, [&] { return o.slot() == 1; });
+  sh("pkill -9 -x candyroute-help");
+  until("a crashed helper is replaced", 30000, [&] { const QString h = sh("pgrep -x candyroute-help"); return !h.isEmpty() && h != helper && o.relay()["verified"].toBool(); });
+  const QString second = sh("pgrep -x candyroute-help");
+
+  printf("== the game closes\n");
+  seen.clear(); quit(p);
+  until("its route stays ready", 25000, [&] { return !o.gameSeen() && ready() && o.state() == "active"; });
+  expect(s.sessions().size() == 1, QString("%1 reports instead of one").arg(s.sessions().size()));
+  until("on the relay", 30000, [&] { return o.slot() == 1; });
+  p = play({"heroic", "whatever", steam + "/common/Test Arena", world + "/b"});       // another launcher, with the same folder? then it is another game
+  ui.settle(4500); check("a game of another launcher isn't taken for it", !o.gameSeen() && last(world + "/b").startsWith("192.0.2.2=")); quit(p);
+  p = play({"lutris", "Test Arena", world, world + "/c"});
+  until("started again, by Lutris this time, it is ready at once", 9000, [&] { return last(world + "/c").startsWith("10.9.0.1="); }); quit(p);
+  until("ready again", 25000, [&] { return !o.gameSeen() && ready(); });
+
+  if (qEnvironmentVariableIsSet("WINE_GAME")) {
+    printf("== a Windows game, as Proton starts it\n");
+    ui.go("games"); ui.settle(200); ui.click("Windows Arena");
+    until("changing games prepares the route again", 40000, [&] { return o.game() == "steam-4343" && ready() && o.slot() == 1; });
+    check("without asking for the password again", sh("pgrep -x candyroute-help") == second);
+    p = play({"proton", "4343", qEnvironmentVariable("WINE_GAME"), world + "/w"});
+    until("it is detected", 12000, [&] { return o.gameSeen(); });
+    until("and plays through the relay", 12000, [&] { return last(world + "/w").startsWith("10.9.0.1="); });
+    until("Game Traffic Optimized", 12000, [&] { return o.phase() == "optimized"; });
+    { const auto g = inside("wineserver"); check("Wine's own server, which holds the connections, is routed too", g.first >= 1); }
+    quit(p); until("closed", 25000, [&] { return !o.gameSeen(); });
+  }
+
+  printf("== never around the relay\n");
+  s.setPref("strict", true);
+  if (o.game() != "steam-4242") o.select("steam-4242");
+  ui.settle(2500); until("prepared again", 40000, [&] { return o.game() == "steam-4242" && ready() && o.slot() == 1; });
+  p = play({"steam", "4242", steam + "/common/Test Arena", world + "/d"});
+  until("through the relay", 9000, [&] { return last(world + "/d").startsWith("10.9.0.1="); });
+  sh("ip -n cr-relay link set crrelay down"); ui.settle(9000);
+  check("a dead relay means silence, not the normal connection", last(world + "/d") == "silence" && o.phase() == "reconnecting" && o.slot() == 1);
+  sh("ip -n cr-relay link set crrelay up"); until("and it goes on", 30000, [&] { return last(world + "/d").startsWith("10.9.0.1="); });
+  { QFile f(world + "/d"); check("not one packet went around it", f.open(QIODevice::ReadOnly) && !f.readAll().contains("192.0.2.2=")); }
+
+  printf("== disconnect\n");
+  s.setPref("afterGame", "stop"); quit(p);
+  until("when the game closes, if wanted", 30000, [&] { return o.phaseName() == "Disconnected"; });
+  check("no helper is left", sh("pgrep -x candyroute-help").isEmpty());
+  ui.go("dashboard"); ui.settle(200); ui.look("auto disconnected"); ui.inspect();
+  ui.click("Connect"); until("Connect prepares it again", 40000, ready); ui.click("Disconnect");
+  until("and Disconnect ends it", 8000, [&] { return o.state() == "idle"; });
+  check("the other program was direct all the time", !others.contains("10.9.0.1="));
+  other.kill(); other.waitForFinished();
+}
+
 // CandyRoute's servers, inside tests/net/test_servers.sh: two real ones and an impostor.
 static void servers(Ui& ui) {
   where = "servers";
@@ -472,7 +605,7 @@ static void servers(Ui& ui) {
   const auto on = [&] { for (const auto& x : o.routes()) if (x.toMap()["used"].toBool()) return x.toMap()["server"].toString(); return QString(); };
 
   s.removeRelay(s.relays()[0].toMap()["id"].toString());
-  for (const auto& [k, x] : QVariantMap{{"compareSec", 5}, {"holdSec", 5}, {"cooldownSec", 10}, {"minGainMs", 5}, {"minGainPct", 10}, {"useLines", false}, {"wifiPower", false}, {"stopOnExit", true}, {"probeRate", 4}}.asKeyValueRange()) s.setPref(k, x);
+  for (const auto& [k, x] : QVariantMap{{"compareSec", 5}, {"holdSec", 5}, {"cooldownSec", 10}, {"minGainMs", 5}, {"minGainPct", 10}, {"useLines", false}, {"wifiPower", false}, {"stopOnExit", true}, {"probeRate", 4}, {"autoRoute", false}}.asKeyValueRange()) s.setPref(k, x);
   ui.go("servers");
   if (!until("the signed list and its servers are found", 9000, [&] { return row("n1")["state"] == "online" && row("n2")["state"] == "online" && v.hidden() == 1; })) return;
   expect(s.log().join(' ').contains("Warsaw (n3): It couldn't prove"), "the impostor wasn't recognised");
@@ -559,6 +692,22 @@ static void servers(Ui& ui) {
   ui.look("servers taken back"); ui.inspect();
   game.closeWriteChannel(); game.kill(); game.waitForFinished();
   until("it stops when the game closes", 20000, [&] { return o.state() == "idle"; });
+
+  // picked, scanned in the chosen region, prepared: without any button
+  outside("rm \"$WORLD/n1/revoked\"");
+  QStringList phases;
+  QObject::connect(&o, &Optimizer::stateChanged, ui.win, [&] { if (phases.isEmpty() || phases.last() != o.phaseName()) phases << o.phaseName(); });
+  s.setPref("autoRoute", true);
+  expect(o.area() == "EU", "Europe isn't the usual region");
+  ui.go("games"); ui.settle(100); ui.click("Test Arena");
+  if (!until("a European server is ready before the game", 60000, [&] { return (o.phase() == "ready" || o.phase() == "waiting") && !on().isEmpty(); })) return;
+  expect(phases.contains("Scanning European Servers") && phases.contains("Selecting Best Relay") && phases.contains("Preparing Route"), "steps: " + phases.join(", "));
+  ui.settle(300); ui.look("servers prepared"); ui.inspect();
+  o.setArea("NA"); until("none in North America, and it says so", 30000, [&] { return o.phase() == "none" && o.phaseText().contains("in that region"); });
+  ui.look("servers region"); ui.inspect();
+  ui.click("Auto");
+  until("anywhere finds them again", 40000, [&] { return (o.phase() == "ready" || o.phase() == "waiting") && o.area() == "auto"; });
+  o.stop(); until("stopped", 6000, [&] { return o.state() == "idle"; });
   QStringList hosts; for (const auto& c : s.contacts()) hosts << c.toMap()["host"].toString();
   expect(hosts.contains("lists.candyroute.test") && hosts.contains("198.51.101.2") && hosts.contains("203.0.113.10"), "the list of contacts is incomplete: " + hosts.join(' '));
 }
@@ -580,7 +729,7 @@ int main(int argc, char** argv) {
   if (!ui.win) { printf("the window didn't open\n"); return 1; }
   sampleData(ui);
   ui.settle(200);
-  if (part == "pages") pages(ui); else if (part == "sizes") sizes(ui); else if (part.startsWith("looks")) looks(ui, part.right(1).toInt() - 1); else if (part == "clicks") clicks(ui); else if (part == "network") network(ui); else if (part == "servers") servers(ui); else return 2;
+  if (part == "pages") pages(ui); else if (part == "sizes") sizes(ui); else if (part.startsWith("looks")) looks(ui, part.right(1).toInt() - 1); else if (part == "clicks") clicks(ui); else if (part == "network") network(ui); else if (part == "auto") automatic(ui); else if (part == "servers") servers(ui); else return 2;
   printf("%s: %s\n", qPrintable(part), failures ? qPrintable(QString("%1 failed").arg(failures)) : "all passed");
   return failures ? 1 : 0;
 }

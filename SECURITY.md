@@ -24,7 +24,8 @@ SSH by key only. A firewall that refuses by default. Security updates that insta
 
 - `server`: unit tests and fuzzing. `cd server && go test ./...`
 - `tests/net/test_servers.sh`: the app with two real servers and an impostor, bad lists, a pass that is taken back, and a server that dies during a match.
-- `tests/net/test_helper.sh`: routes, name lookups, attacks from the other end of a tunnel, and putting the network back.
+- `tests/net/test_auto.sh`: a picked game is started by a stand-in for Steam, Lutris or Proton. All of its processes use the relay, no other program does, and with the strict setting not one packet goes around it.
+- `tests/net/test_helper.sh`: routes, the few powers the helper keeps, name lookups, attacks from the other end of a tunnel, and putting the network back.
 - The server setup was run on Ubuntu 24.04. Password logins, an open port and readable keys were then introduced on purpose, and each was found.
 
 Nobody outside the project has reviewed it yet.

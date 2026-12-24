@@ -29,6 +29,23 @@ All routes are probed at the same moment, with ICMP or a TCP handshake. A TCP at
 
 Cost of a route = median ping + 2 × jitter + 6 × percent lost. Another route has to be better by 5 ms and 8 % (both adjustable). While you play it also has to stay better for 15 s, with 60 s between switches. One lost packet never decides. A route that is silent for 4 s is left at once.
 
+## From picking a game to playing it
+
+`src/app/phases.cpp` works out the state that the app shows, from what was measured and confirmed:
+
+1. Picking a game asks the servers in the chosen region for ping, jitter, loss and load, then brings up the best five and your relays, and compares them.
+2. The helper then checks the chosen route: the relay has answered in the last 200 seconds, the game's rules are in place, and the kernel would send a packet of the game into it. Together with an answer through that relay within the last 5 seconds, that is **Route Ready**. The check is repeated every 8 seconds, and without it the state is **Reconnecting**.
+3. The app notices every new process within 0.1 seconds and checks whether it is the game, because a connection stays on the route it was opened on.
+4. **Game Traffic Optimized** needs answers to the game, counted as they come back through the relay, and no busy connection of it on another route in the last 12 seconds.
+
+Without internet it tries again every 6 seconds. A crashed helper is started once more. Changing games resets the helper instead of ending it, so the password isn't needed twice.
+
+## Finding the game
+
+`src/app/library.cpp` and `src/core/system.cpp`. A process belongs to a game if one of these fits: `SteamAppId`, or `AppId=` on Steam's own wrapper; `HEROIC_APP_NAME`; the title Lutris gives; the game's folder; the program you named. If Steam says it is another game, it is another game.
+
+Then the whole family is added: what those processes started, what carries the same launcher marks, and the `wineserver` of the same prefix. That last one matters: Wine and Proton games don't open their connections themselves, their wineserver does. Steam, Heroic, Lutris and the shops' own launchers are never added.
+
 ## Moving one game only
 
 The helper puts the game's processes in a cgroup. An nftables rule marks what that cgroup sends, and a routing rule sends marked packets to the chosen route's table. Other programs are never marked.
@@ -37,11 +54,13 @@ A connection belongs to the route it was opened on. A new choice therefore appli
 
 IPv6 is not rerouted.
 
+With *Never let the game around its relay*, the relay's table ends in a dead end, open connections are moved at the start, IPv6 to the internet is refused for the game, and a dead relay is only left for another relay.
+
 ## CandyRoute's servers
 
 1. The app downloads the signed list over HTTPS and checks its signature, date and serial number. The key and the address of the list are in `data/network.json`. While that key is empty, there are no servers.
 2. It asks every listed server for its health, accepting only the certificate that the list names, and measures the ping to each. A server that hasn't proven itself is never shown.
-3. On Optimize it takes up to five of the servers you allow, best first, and asks each to admit this device's public key. The answer is an address in that server's tunnel.
+3. When you pick a game it takes up to five of the servers you allow, best first, and asks each to admit this device's public key. The answer is an address in that server's tunnel.
 4. The tunnels are compared like every other route, all the way to the game server. The server with the best ping to you isn't always the best on the way to the game.
 5. If the server in use falls silent for 4 seconds, open connections move to the best route left. A server that restarted is asked again and rejoins the comparison.
 
@@ -67,7 +86,7 @@ The helper keeps a journal in `/run`. It removes everything when it is told to q
 
 From an AppImage, which root can't look into, the app first puts a new copy of the helper in `~/.local/share/candyroute` and starts that one. The `--clean` command above then uses that path.
 
-The helper accepts a fixed set of commands, checks every value, runs programs without a shell, and never prints a key.
+The helper accepts a fixed set of commands, checks every value, runs programs without a shell, and never prints a key. After its start it keeps four of root's powers: network settings, raw sockets, reading processes and writing its own files. Neither it nor a program it runs can get the others back.
 
 ## Files
 

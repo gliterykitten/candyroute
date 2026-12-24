@@ -29,8 +29,8 @@ click;         try "a click opens the window" window; sleep 0.5
 close;         try "closing hides it" '! window'; try "and it keeps running" '[ "$(count)" = 1 ]'
 start;         try "a second start shows the first window" window; try "and ends" '[ "$(count)" = 1 ]'
 kill $bar; sleep 1; bar; try "is in a restarted bar" '[ -n "$(item)" ]'; sleep 1
-close;         try "hidden again" '! window'; menu 1; try "Open CandyRoute" window
-menu 5;        try "Exit CandyRoute ends it" '[ "$(count)" = 0 ]'; try "the icon is gone" '[ -z "$(item)" ]'
+close;         try "hidden again" '! window'; menu 2; try "Open CandyRoute" window
+menu 7;        try "Exit CandyRoute ends it" '[ "$(count)" = 0 ]'; try "the icon is gone" '[ -z "$(item)" ]'
 kill $bar; sleep 1; start; try "opens without a bar" window; sleep 1
 close;         try "closing then exits, nothing hides" '[ "$(count)" = 0 ]'
 start;         try "opens again" window; for p in $(pgrep -x candyroute); do grep -qz "^W=$W$" "/proc/$p/environ" && kill "$p"; done; try "SIGTERM ends it" '[ "$(count)" = 0 ]'
