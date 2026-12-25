@@ -317,13 +317,19 @@ class TestApp : public QObject {
     QFile f(Background::autostartFile()); QVERIFY(f.open(QIODevice::ReadOnly)); QVERIFY(f.readAll().contains(QCoreApplication::applicationFilePath().toUtf8()));
     // Hyprland needs a line of its own, until it is there
     qputenv("XDG_CURRENT_DESKTOP", "Hyprland");
+    // unless systemd starts such programs; this computer's own must not answer here
+    const QByteArray path = qgetenv("PATH"); const QString bin = home_.path() + "/bin"; QVERIFY(QDir().mkpath(bin));
+    const auto systemd = [&](const char* says) { QFile s(bin + "/systemctl"); return s.open(QIODevice::WriteOnly) && s.write(says) > 0 && s.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner); };
+    qputenv("PATH", bin.toUtf8() + ":" + path);
+    QVERIFY(systemd("#!/bin/sh\nexit 0\n")); QVERIFY(b.loginHint().isEmpty());
+    QVERIFY(systemd("#!/bin/sh\nexit 3\n"));
     QVERIFY(b.loginHint().contains("hyprland.conf")); QVERIFY(b.loginLine().startsWith("exec-once = "));
     const QString hypr = home_.path() + "/config/hypr"; QVERIFY(QDir().mkpath(hypr));
     QFile c(hypr + "/hyprland.lua"); QVERIFY(c.open(QIODevice::WriteOnly)); c.write("-- empty\n"); c.close();
     QVERIFY(b.loginHint().contains("hyprland.lua")); QVERIFY(b.loginLine().startsWith("hl.on("));
     QVERIFY(c.open(QIODevice::Append)); c.write("-- " + b.loginLine().toUtf8() + "\n"); c.close(); QVERIFY(!b.loginHint().isEmpty());   // commented out
     QVERIFY(c.open(QIODevice::Append)); c.write(b.loginLine().toUtf8() + "\n"); c.close(); QVERIFY(b.loginHint().isEmpty());
-    qunsetenv("XDG_CURRENT_DESKTOP");
+    qunsetenv("XDG_CURRENT_DESKTOP"); qputenv("PATH", path);
     b.setAtLogin(false); QVERIFY(!b.atLogin() && !QFile::exists(Background::autostartFile()));
   }
 

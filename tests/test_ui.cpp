@@ -3,6 +3,7 @@
 // and each picture is checked: no QML warnings, no text outside the window,
 // no text on top of other text, and a visible change for every option.
 //   test_ui pages|sizes|looks|clicks|network|servers [folder for pictures]
+#include <QFontDatabase>
 #include <QDir>
 #include <QFile>
 #include <QImage>
@@ -34,6 +35,7 @@ static void fail(const QString& what) {
 
 static void onMessage(QtMsgType type, const QMessageLogContext&, const QString& text) {
   if (type == QtDebugMsg || type == QtInfoMsg || text.contains("propagateSizeHints") || text.contains("XDG_RUNTIME_DIR")) return;
+  if (text.contains("minimum bearings for")) return;      // an odd font somewhere on this computer
   fail("message: " + text);
 }
 
@@ -317,8 +319,11 @@ static void clicks(Ui& ui) {
   l.restoreDefaults();
 
   // fonts: each role has its own list
-  ui.go("typography"); ui.look("clicks typography"); ui.click("headingFamily"); ui.look("clicks font list"); ui.type("dejavu sans"); QTest::keyClick(ui.win, Qt::Key_Return); ui.settle();
-  expect(l.draft()["headingFamily"].toString().startsWith("DejaVu Sans"), "the heading font is " + l.draft()["headingFamily"].toString()); expect(l.draft()["bodyFamily"] == "Rubik", "the body font changed too");
+  QString font;                                        // whatever this computer has
+  for (const QString& f : QFontDatabase::families(QFontDatabase::Latin)) if (f != "Rubik" && QFontDatabase::isSmoothlyScalable(f) && !QFontDatabase::isPrivateFamily(f) && f.size() > 3 && f.front().isLetter()) { font = f; if (f == "DejaVu Sans") break; }
+  expect(!font.isEmpty(), "no font to try but Rubik");
+  ui.go("typography"); ui.look("clicks typography"); ui.click("headingFamily"); ui.look("clicks font list"); ui.type(font.toLower()); QTest::keyClick(ui.win, Qt::Key_Return); ui.settle();
+  expect(l.draft()["headingFamily"].toString().contains(font, Qt::CaseInsensitive), "the heading font is " + l.draft()["headingFamily"].toString() + " instead of " + font); expect(l.draft()["bodyFamily"] == "Rubik", "the body font changed too");
   for (const auto& [name, key] : QList<QPair<QString, QString>>{{"Size", "bodySize"}, {"Heading size", "headingScale"}, {"Button size", "buttonSize"}, {"Label size", "labelSize"}}) {
     const int before = l.draft()[key].toInt(); ui.click(name, 0.7); expect(l.draft()[key].toInt() > before, name + " didn't move"); }
 
