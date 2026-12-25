@@ -3,7 +3,7 @@
 #   cd packaging/arch && makepkg -si
 pkgname=candyroute
 pkgver=1.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Gaming network optimizer: measures every route to your game server and uses the best one"
 arch=('x86_64' 'aarch64')
 url="https://github.com/gliterykitten/candyroute"
