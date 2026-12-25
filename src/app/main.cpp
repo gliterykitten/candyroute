@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QJsonObject>
@@ -25,6 +26,9 @@ int main(int argc, char** argv) {
     if (size != 100 && size >= 80 && size <= 200 && !qEnvironmentVariableIsSet("QT_SCALE_FACTOR")) qputenv("QT_SCALE_FACTOR", QByteArray::number(size / 100.0));
   }
   QQuickWindow::setDefaultAlphaBuffer(true);
+  // Newer systems keep the keyboard layouts elsewhere and leave a link behind.
+  // The AppImage's library only knows the old place, and Qt crashes without them.
+  if (const char* now = "/usr/share/xkeyboard-config-2"; !qEnvironmentVariableIsSet("XKB_CONFIG_ROOT") && !QFileInfo("/usr/share/X11/xkb").isDir() && QFileInfo(now).isDir()) qputenv("XKB_CONFIG_ROOT", now);
   QGuiApplication app(argc, argv);
   QGuiApplication::setApplicationDisplayName("CandyRoute");
   QGuiApplication::setDesktopFileName("candyroute");
