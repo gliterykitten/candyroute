@@ -115,6 +115,7 @@ class Optimizer : public QObject {
   const Route* prepared() const;
   QString city() const;
   bool strict() const;
+  void gather();
   void findTarget();
   void prepareRoutes();
   void setUp(const QStringList& servers);
@@ -154,7 +155,8 @@ class Optimizer : public QObject {
   QByteArray recipe_;
   QTimer redo_, watch_;                                         // watch_: for the game's start
   int newest_ = 0;
-  double watchUntil_ = 0, watchNext_ = 0, flowsAt_ = 0, strayAt_ = -1e9;   // strayAt_: when the game was last seen busy on another route
+  double watchUntil_ = 0, watchNext_ = 0, flowsAt_ = 0, strayAt_ = -1e9;
+  int burst_ = 0;                                                        // how often it was looked for since a program started
   Target base_;
   int matchSlot_ = -1;                                          // the route of the busiest connection, -1: none seen
   int slot_ = 0, switches_ = 0, waiting_ = 0, run_ = 0, epoch_ = 0;
@@ -168,7 +170,7 @@ class Optimizer : public QObject {
   QProcess* helper_ = nullptr;
   QTimer tick_;
   int ticks_ = 0;
-  double phaseStart_ = 0, goneSince_ = -1;
+  double phaseStart_ = 0, goneSince_ = -1, gatherAt_ = -1, absentAt_ = -1e9;   // when it was last looked for in vain
   QString startedAt_;
   double startedMono_ = 0, switchedAt_ = 0;
   std::set<int> adopted_;

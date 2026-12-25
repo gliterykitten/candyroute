@@ -66,13 +66,14 @@ Optimizer::Optimizer(Store* store, Library* library, Servers* servers, QObject* 
   // reason to look, for a moment, but never with more than 5 % of a processor.
   watch_.setInterval(100);
   connect(&watch_, &QTimer::timeout, this, [this] {
-    if (state_ != "active" || gameSeen_ || !helperReady_) { watch_.stop(); return; }
     const double now = cr::monotonicNow();
-    if (const int n = cr::newestPid(); n != newest_) { newest_ = n; watchUntil_ = now + 1.5; }
+    if (gatherAt_ > 0 && now >= gatherAt_) gather();
+    if (state_ != "active" || (gameSeen_ && gatherAt_ < 0) || !helperReady_) { watch_.stop(); return; }
+    if (const int n = cr::newestPid(); n != newest_) { if (now > watchUntil_ + 2) burst_ = 0; newest_ = n; watchUntil_ = now + 1.5; }
     if (now > watchUntil_ || now < watchNext_) return;
     adopt();
     const double after = cr::monotonicNow();
-    watchNext_ = after + std::max(0.09, 20 * (after - now));
+    watchNext_ = after + std::max(0.09, (++burst_ < 8 ? 2 : 20) * (after - now));       // quick at first, light if programs keep starting
   });
   redo_.setSingleShot(true);
   redo_.setInterval(1200);
@@ -186,6 +187,8 @@ void Optimizer::open(const QString& game, bool compareOnly) {
   slot_ = switches_ = waiting_ = ticks_ = 0;
   matchSlot_ = -1;
   goneSince_ = -1;
+  absentAt_ = -1e9;
+  gatherAt_ = -1;
   target_ = {};
   routes_.clear(); adopted_.clear(); flowPackets_.clear(); flowRate_.clear(); checked_.clear(); sideBySide_.clear();
   directAll_.clear(); usedAll_.clear();
@@ -651,6 +654,7 @@ void Optimizer::adopt() {
   const auto pids = library_->pids(game_);
   const double now = cr::monotonicNow();
   if (pids.empty()) {
+    absentAt_ = now;
     if (!gameSeen_) return;
     if (goneSince_ < 0) goneSince_ = now;
     if (now - goneSince_ >= 8) {
@@ -678,7 +682,14 @@ void Optimizer::adopt() {
   for (const int p : pids) if (adopted_.insert(p).second) line += " " + QString::number(p);
   if (line.isEmpty()) return;
   send("game" + line);
-  if (first && slot_ && strict()) send("move " + QString::number(slot_));   // nothing it opened a moment ago stays outside
+  // What it opened a moment ago comes along too. That keeps the helper busy, so
+  // it waits until the starter's children have had time to show up.
+  if (first && (strict() || now - absentAt_ < 1.5)) { gatherAt_ = now + 0.5; watchUntil_ = std::max(watchUntil_, now + 1); watch_.start(); }
+}
+
+void Optimizer::gather() {
+  gatherAt_ = -1;
+  if (helper_ && helperReady_ && !adopted_.empty() && slot_) send((strict() ? "move " : "fresh ") + QString::number(slot_));
 }
 
 // The game was closed. Its route stays, ready for the next time.
@@ -687,6 +698,7 @@ void Optimizer::rest() {
   store_->note(tr("The game was closed. Its route stays ready."));
   gameSeen_ = false;
   goneSince_ = -1;
+  gatherAt_ = -1;
   matchSlot_ = -1;
   relayedAt_ = strayAt_ = -1e9;
   adopted_.clear(); flowPackets_.clear(); flowRate_.clear(); checked_.clear();

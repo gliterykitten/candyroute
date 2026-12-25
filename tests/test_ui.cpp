@@ -550,8 +550,10 @@ static void automatic(Ui& ui) {
   until("on the relay", 30000, [&] { return o.slot() == 1; });
   p = play({"heroic", "whatever", steam + "/common/Test Arena", world + "/b"});       // another launcher, with the same folder? then it is another game
   ui.settle(4500); check("a game of another launcher isn't taken for it", !o.gameSeen() && last(world + "/b").startsWith("192.0.2.2=")); quit(p);
-  p = play({"lutris", "Test Arena", world, world + "/c"});
-  until("started again, by Lutris this time, it is ready at once", 9000, [&] { return last(world + "/c").startsWith("10.9.0.1="); }); quit(p);
+  qputenv("LOAD", "0");                       // plays before anyone could notice it
+  p = play({"lutris", "Test Arena", world, world + "/c"}); qunsetenv("LOAD");
+  until("started again, by Lutris this time, it is ready at once", 9000, [&] { return last(world + "/c").startsWith("10.9.0.1="); });
+  until("and shown to be", 8000, [&] { return o.phaseName() == "Game Traffic Optimized"; }); quit(p);
   until("ready again", 25000, [&] { return !o.gameSeen() && ready(); });
 
   if (qEnvironmentVariableIsSet("WINE_GAME")) {

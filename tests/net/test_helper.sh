@@ -40,6 +40,28 @@ check "though it is recognised"          'say flows | grep -qE "^flow 203.0.113.
 check "and can be moved"                 '[ "$(say move 1)" = "ok move 1" ] && last | grep -q "10.9.0.1=" && say move 0 | grep -q ok && last | grep -q "192.0.2.2="; say route 1 >/dev/null'
 echo new >&5
 check "the next match uses the relay"    'l=$(last); echo "$l" | grep -q "10.9.0.1=" && ! echo "$l" | grep -q "192.0.2.2"'
+# noticed after its first packets, before the first answer (a second away here)
+cable 500 0 0; sleep 0.3
+exec_ns cr-pc setpriv --reuid 65534 --clear-groups python3 "$HERE/game.py" client < /dev/null > "$WORLD/early" 2>&1 3>&- 5>&- & EARLY=$!
+for _ in $(seq 40); do in_ns cr-pc ss -Huanp | grep -q "pid=$EARLY," && break; sleep 0.05; done; sleep 0.2; say game $EARLY >/dev/null
+check "a game noticed a moment late isn't cut off" 'sleep 3; tail -n1 "$WORLD/early" | grep -qE "^(192.0.2.2|10.9.0.1)="'
+kill $EARLY; cable 30 6 1; sleep 1.2
+exec_ns cr-game python3 -c "
+import socket; s=socket.create_server((\"203.0.113.10\",7001)); c,who=s.accept()
+while True: c.sendall(who[0].encode()) if c.recv(9) else exit()" & 
+sleep 0.5; exec_ns cr-pc setpriv --reuid 65534 --clear-groups python3 -u -c "
+import os,socket,time,sys,runpy; c=socket.create_connection((\"203.0.113.10\",7001)); c.settimeout(3)
+import threading
+def login():
+    while True: time.sleep(0.3); c.sendall(b\"x\"); os.write(7, c.recv(99)+b\"\\n\")
+threading.Thread(target=login,daemon=True).start()
+sys.argv=[\"game.py\",\"client\"]; runpy.run_path(\"$HERE/game.py\")" < /dev/null > "$WORLD/early" 2> "$WORLD/refused2" 7> "$WORLD/login" 3>&- 5>&- & EARLY=$!
+for _ in $(seq 40); do [ -s "$WORLD/early" ] && break; sleep 0.1; done; say game $EARLY >/dev/null
+check "its first packets take the relay too"       '[ "$(say fresh 1)" = "ok fresh 1" ] && sleep 1.2 && tail -n1 "$WORLD/early" | grep -qE "^10.9.0.1=[0-9]+$"'
+check "and none of its packets was refused"        '! grep -q refused "$WORLD/refused2"'
+n=$(wc -l < "$WORLD/login"); for _ in $(seq 50); do [ "$(wc -l < "$WORLD/login")" -gt "$n" ] && break; sleep 0.1; done
+check "a login it has begun goes on where it was"  '[ "$(wc -l < "$WORLD/login")" -gt "$n" ] && [ "$(sort -u "$WORLD/login")" = 192.0.2.2 ]'
+kill $EARLY
 check "other programs stay direct"       '[ "$(in_ns cr-pc python3 -c "
 import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(1)
 for i in range(9):
@@ -99,6 +121,22 @@ exec 6>&-; say dns - >/dev/null; say drop 1 >/dev/null
 echo "== strict"
 say $WG >/dev/null; say strict on >/dev/null; say route 1 >/dev/null; say move 1 >/dev/null
 check "the game goes through the relay"   'last | grep -q "10.9.0.1="'
+exec_ns cr-pc setpriv --reuid 65534 --clear-groups python3 -u -c "
+import socket,time; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(0.05)
+def play(n):
+    for i in range(n):
+        try: s.sendto(b\"x\",(\"203.0.113.10\",27015))
+        except OSError: time.sleep(0.05)
+        try: print(s.recv(99).decode())
+        except OSError: pass
+play(8); time.sleep(1)
+try:
+    while True: print(s.recv(99).decode())          # late answers
+except OSError: pass
+time.sleep(2); print(\"again\"); play(150)" > "$WORLD/quiet" 3>&- 5>&- & QUIET=$!
+sleep 1.5; say game $QUIET >/dev/null; say move 1 >/dev/null; sleep 2.5; say flows >/dev/null; sleep 2
+check "a connection that was quiet isn't let around it" 'sed -n "/again/,\$p" "$WORLD/quiet" | grep -q 10.9.0.1 && ! sed -n "/again/,\$p" "$WORLD/quiet" | grep -q 192.0.2.2 && grep -q 192.0.2.2 "$WORLD/quiet"'
+kill $QUIET 2>/dev/null
 ip -n cr-pc link del candyroute1
 check "without it, nothing leaks"         'last 2.2 | grep -q silence'
 check "and that is noticed"               'say verify 1 | grep -q "^err verify 1 its network device is gone"'

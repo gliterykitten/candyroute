@@ -25,6 +25,7 @@
 //   game <pid>...           put processes into the game's cgroup
 //   route <slot>            new connections use this route (0 = normal)
 //   move <slot>             the same, and open connections are moved too
+//   fresh <slot>            the game has only just started: what it sent a moment ago (UDP) takes the route too
 //   dns <address|->         the game's own name lookups go through its tunnel to this resolver
 //   wifi <device>           no Wi-Fi power saving until the end
 //   strict <on|off>         the game has no way around its route: no IPv6, and nothing if the route is gone
@@ -257,6 +258,24 @@ class Router {
     if (!why.empty()) throw Fail{why};
   }
 
+  // Its first packets may have left before it was noticed. No match is under
+  // way yet, so they are sent again over the route. TCP stays as it is: a
+  // login or a download would break.
+  void fresh(int s) {
+    if (s != slot_ || !nft_) throw Fail{"that route is not in use"};
+    const std::string early = mark(kSlots + 1);
+    must({"nft", "-f", "-"}, "table inet candyroute {\n"
+                             " chain hold { type filter hook input priority mangle; policy accept; ct state new ip saddr . meta l4proto . th sport @seen drop; }\n"
+                             " chain early { type filter hook output priority mangle + 1; policy accept; meta l4proto udp ct mark " + mark(0) + " ct mark set " + early + "; }\n"
+                             "}\n");
+    std::string why;
+    usleep(150000);
+    try { forget({kSlots + 1}); } catch (const Fail& f) { why = f.why; }
+    usleep(300000);
+    run({"nft", "delete", "chain", "inet", "candyroute", "hold"});
+    run({"nft", "delete", "chain", "inet", "candyroute", "early"});
+    if (!why.empty()) throw Fail{why};
+  }
   void route(int s, bool move) {
     if (s && !used_.count(s)) throw Fail{"that route is not set up"};
     slot_ = s;
@@ -268,8 +287,14 @@ class Router {
     must({"nft", "-f", "-"}, "table inet candyroute { chain hold { type filter hook input priority mangle; policy accept;\n"
                              " ct state new ip saddr . meta l4proto . th sport @seen drop\n}\n}\n");
     std::string why;
-    try { forget(); } catch (const Fail& f) { why = f.why; }
-    usleep(400000);
+    std::vector<int> others;
+    for (int i = 0; i <= kSlots; ++i) if (i != s) others.push_back(i);
+    try {
+      forget(others);
+      usleep(150000);      // what was open before the game was noticed gets its mark with its next packet
+      if (s) forget({0});
+    } catch (const Fail& f) { why = f.why; }
+    usleep(250000);
     run({"nft", "delete", "chain", "inet", "candyroute", "hold"});
     if (!why.empty()) throw Fail{why};
   }
@@ -323,6 +348,7 @@ class Router {
   void flows() {
     if (!nft_) return;
     ports();
+    if (strict_ && slot_) forget({0});
     static const std::regex one(R"((\d+\.\d+\.\d+\.\d+) \. (\w+) \. (\d+) \. (0x[0-9a-f]+)[^,}]*?packets (\d+))");
     for (const auto& [set, word] : {std::pair{"via", "flow"}, {"back", "back"}}) {
       const std::string text = run({"nft", "-n", "list", "set", "inet", "candyroute", set}).out;
@@ -447,24 +473,24 @@ class Router {
          "table inet candyroute { chain game {\n" +
          std::string(strict_ && slot_ ? " meta nfproto ipv6 ip6 daddr 2000::/3 reject\n" : "") +      // the game then tries IPv4
          " meta nfproto != ipv4 return\n" +
-         std::string(ask ? " meta l4proto { tcp, udp } th dport 53 ct state new ct mark 0 ct mark set " + mark(slot_) + "\n" : "") +
+         std::string(ask ? " meta l4proto { tcp, udp } th dport 53 ct status & confirmed == 0 ct mark 0 ct mark set " + mark(slot_) + "\n" : "") +
          std::string(dns_.empty() ? "" : " meta l4proto { tcp, udp } th dport 53 ct mark " + marks + " meta mark set ct mark return\n") +
          " ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } return\n"
          " meta l4proto { tcp, udp } update @seen { ip daddr . meta l4proto . th dport }\n"
-         " ct state new ct mark 0 ct mark set " + mark(slot_) + "\n"
-         " ct mark 0 ct mark set " + mark(0) + "\n"          // under way before: it stays, until it has to be moved
+         " ct status & confirmed == 0 ct mark 0 ct mark set " + mark(slot_) + "\n"
+         " ct mark 0 ct mark set " + mark(0) + "\n" +        // under way before: it stays, until it has to be moved
+         std::string(strict_ && slot_ ? " ct mark " + mark(0) + " drop\n" : "") +      // or not even that; flows() has it start again
          " update @via { ip daddr . meta l4proto . th dport . ct mark }\n"
          " ct mark " + mark(1) + "-" + mark(kSlots) + " meta mark set ct mark\n"
          "}\n}\n");
   }
 
-  // Makes the kernel forget the game's connections on other routes; their next
+  // Makes the kernel forget the game's connections on these routes; their next
   // packet is then treated as new and takes the current route.
-  void forget() {
+  void forget(const std::vector<int>& marks) {
     const int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_NETFILTER);
     if (fd < 0) return;
-    for (int s = 0; s <= kSlots; ++s) {
-      if (s == slot_) continue;
+    for (const int s : marks) {
       struct { nlmsghdr h; nfgenmsg g; nlattr a1; uint32_t mark; nlattr a2; uint32_t mask; } m{};
       m.h.nlmsg_len = sizeof m;
       m.h.nlmsg_type = NFNL_SUBSYS_CTNETLINK << 8 | IPCTNL_MSG_CT_DELETE;
@@ -510,6 +536,7 @@ bool handle(Router& r, const std::string& line) {
     else if (c == "uplink") r.uplink(a);
     else if (c == "drop") { Router::need(a, 2); r.drop(Router::slot(a[1])); }
     else if (c == "game") r.game(a);
+    else if (c == "fresh") { Router::need(a, 2); r.fresh(Router::num(a[1], 1, kSlots)); }
     else if (c == "route" || c == "move") { Router::need(a, 2); r.route(Router::num(a[1], 0, kSlots), c == "move"); }
     else if (c == "dns") { Router::need(a, 2); r.dns(a[1]); }
     else if (c == "strict") { Router::need(a, 2); r.strict(a[1]); }
