@@ -33,13 +33,18 @@ fi
 umask 077
 mkdir -p "$DIR"
 if [ ! -f "$CONF" ]; then
+  # Some providers, Oracle among them, ship servers whose own firewall refuses everything but SSH.
+  open="-p udp --dport $PORT -j ACCEPT" out="-i candyrelay -j ACCEPT" back="-o candyrelay -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"
+  rules=; command -v iptables >/dev/null && rules="
+PostUp = iptables -I INPUT $open; iptables -I FORWARD $out; iptables -I FORWARD $back
+PostDown = iptables -D INPUT $open; iptables -D FORWARD $out; iptables -D FORWARD $back"
   cat > "$CONF" <<EOF
 [Interface]
 Address = 10.86.0.1/24
 ListenPort = $PORT
 PrivateKey = $(wg genkey)
 PostUp = nft 'add table ip candyrelay; add chain ip candyrelay nat { type nat hook postrouting priority 100; }; add rule ip candyrelay nat ip saddr 10.86.0.0/24 oifname != "candyrelay" masquerade'
-PostDown = nft delete table ip candyrelay
+PostDown = nft delete table ip candyrelay$rules
 EOF
   echo "net.ipv4.ip_forward = 1" > /etc/sysctl.d/90-candyrelay.conf
   sysctl -q -p /etc/sysctl.d/90-candyrelay.conf
@@ -57,7 +62,10 @@ PORT=$(awk -F' = ' '$1 == "ListenPort" { print $2 }' "$CONF")
 SERVER_KEY=$(awk -F' = ' '$1 == "PrivateKey" { print $2; exit }' "$CONF" | wg pubkey)
 # the address this server uses towards the internet
 IP=${IP:-$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')}
-case $IP in 10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) echo "Note: $IP is a private address. Put your server's public address in the Endpoint line." >&2 ;; esac
+case $IP in 10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*)
+  echo "This server only knows its private address, $IP."
+  { read -rp "Its public address (the one you connected to): " IP < /dev/tty; } 2>/dev/null || IP=PUT-THE-PUBLIC-ADDRESS-HERE ;;
+esac
 
 cat <<EOF
 
